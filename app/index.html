@@ -24055,7 +24055,9 @@ precision mediump float; void main(){}`;
     };
   };
   async function cmdThread() {
-    const b = AD.selBody(), fi = AD.selFaces(); if (!b || fi.length !== 1) return toast('Select one round face first — the wall of a hole or the side of a shaft (Face filter = 2)', true);
+    const b = AD.selBody(); let fi = AD.selFaces();
+    if (b && fi.length > 1) { const g0 = b.solid.F[fi[0]] && b.solid.F[fi[0]].group; if (g0 && fi.every((i) => b.solid.F[i].group === g0)) fi = [fi[0]]; }      // clicking a smooth shaft / hole wall selects ALL its facets: they are one round face
+    if (!b || fi.length !== 1) return toast('Select one round face first — the wall of a hole or the side of a shaft (Face filter = 2)', true);
     try { cylInfo(b, fi[0]); } catch (e) { return toast(e.message, true); }
     const ci = cylInfo(b, fi[0]), near = Object.keys(DIA).reduce((a, k) => (Math.abs(DIA[k] - 2 * ci.r) < Math.abs(DIA[a] - 2 * ci.r) ? k : a), 'M8');
     const f = await P.createViaFUI('ptThread', ci.external ? 'External thread' : 'Internal thread', { body: b.key, ref: AD.faceRef(b.solid, fi[0]), size: near, pitch: 0, mode: 'cosmetic', len: 'full', lenVal: 10, from: 'max', hand: 'right' });
@@ -48461,7 +48463,13 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
       if (cfg.dMode !== 'off' && !busy() && !e.buttons) {                // hover feedback: cursor + hint
         const t = target(x, y), tp = hint();
         requestAnimationFrame(() => { if (t) { cvE.style.cursor = t.kind === 'face' ? 'ns-resize' : 'cell'; } });
-        if (t && (cfg.dMode === 'any' || true)) { tp.textContent = t.kind === 'face' ? 'Drag = Push / Pull' : 'Drag = Fillet · Shift = Chamfer'; tp.style.left = (x + 16) + 'px'; tp.style.top = (y + 18) + 'px'; tp.style.display = ''; } else tp.style.display = 'none';
+        if (t && (cfg.dMode === 'any' || true)) { tp.textContent = t.kind === 'face' ? 'Drag = Push / Pull' : 'Drag = Fillet · Shift = Chamfer'; tp.style.display = ''; tp.style.transform = 'none';
+          const w = tp.offsetWidth, h = tp.offsetHeight, vr = VP.getBoundingClientRect(), cands = [[x - w / 2, y - 22 - h], [x - w / 2, y + 26], [x - w - 18, y - h / 2], [x + 20, y - h - 14], [x + 20, y + 26], [x - w - 18, y + 20]];
+          let pick = cands[0]; for (const c of cands) { const l = Math.max(2, Math.min(c[0], vr.width - w - 2)), tt = Math.max(2, Math.min(c[1], vr.height - h - 2));
+            const pts = [[l + 2, tt + 2], [l + w - 2, tt + 2], [l + 2, tt + h - 2], [l + w - 2, tt + h - 2], [l + w / 2, tt + h / 2]];
+            const clash = pts.some((q) => document.elementsFromPoint(vr.left + q[0], vr.top + q[1]).some((el) => el !== tp && el !== cvE && el !== VP && !(el.contains && el.contains(cvE)) && VP.contains(el) && el.id !== 'frmDirectPill'));
+            if (!clash) { pick = [l, tt]; break; } }
+          tp.style.left = pick[0] + 'px'; tp.style.top = pick[1] + 'px'; } else tp.style.display = 'none';
       } else if (tip) tip.style.display = 'none';
       return prevMove ? prevMove(x, y, e) : false;
     };
@@ -48478,6 +48486,31 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
       if (DD && DD.started && e.key === 'Escape') { DD = null; clearMarks(); cancelCard(); e.preventDefault(); return true; }
       return prevKey ? prevKey(e) : false;
     };
+
+    // ---- label de-clutter: 3D name chips (sketch tags, face / axis names) that land on top of each other are nudged apart
+    (function () {
+      const layers = []; let pend = false, busyW = false;
+      const mem = (e) => { const cur = parseFloat(e.style.top) || 0, own = e.dataset.dzs !== undefined && e.style.top === e.dataset.dzs, base = own ? parseFloat(e.dataset.dzb) : cur; e.dataset.dzb = base; return { cur, base }; };
+      const run = () => {
+        pend = false;
+        const sp = []; layers.forEach((l) => [...l.children].forEach((e) => { if (e.style.display !== 'none' && e.style.visibility !== 'hidden' && e.offsetParent && e.textContent) sp.push(e); })); if (sp.length < 2) return;
+        const items = sp.map((e) => { const m = mem(e), r = e.getBoundingClientRect(); return { e, base: m.base, t: r.top - (m.cur - m.base), l: r.left, r: r.right, h: r.height }; });
+        items.sort((a, b) => a.t - b.t || a.l - b.l); const placed = [];
+        items.forEach((it) => {
+          let y = it.t;
+          for (let k = 0; k < 16; k++) { const hit = placed.find((q) => it.l < q.r + 2 && it.r > q.l - 2 && y < q.b + 1 && y + it.h > q.t - 1); if (!hit) break; y = hit.b + 2; }
+          placed.push({ l: it.l, r: it.r, t: y, b: y + it.h });
+          const nt = (it.base + (y - it.t)).toFixed(1) + 'px'; if (it.e.style.top !== nt) { busyW = true; it.e.style.top = nt; }
+          it.e.dataset.dzs = it.e.style.top;
+        });
+      };
+      const kick = () => { if (!pend) { pend = true; requestAnimationFrame(run); } };
+      const find = () => {
+        ['aakLn', 'uxNames'].forEach((id) => { const l = document.getElementById(id); if (l && layers.indexOf(l) < 0) { layers.push(l); new MutationObserver(() => { if (busyW) { busyW = false; return; } kick(); }).observe(l, { subtree: true, attributes: true, attributeFilter: ['style', 'class'], childList: true }); } });
+        if (layers.length < 2) setTimeout(find, 1000); kick();
+      };
+      find();
+    })();
     cvE.addEventListener('pointerleave', () => { if (tip) tip.style.display = 'none'; });
     window.__aakDDpending = () => !!DD && !DD.started;
     FORM.directDrag = { cfg, state: () => DD && { kind: DD.kind, started: DD.started }, mode: () => cfg.dMode };
@@ -60183,6 +60216,58 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
 })();
 </script>
 
+<script id="aakTablet">
+(function () {
+  'use strict';
+  // Touch / tablet sketching: give the drawing area the whole screen while a sketch is open, put the side panels back afterwards.
+  var coarse = function () { try { return matchMedia('(pointer:coarse)').matches || (navigator.maxTouchPoints > 0 && innerWidth < 1500); } catch (e) { return false; } };
+  var css = document.createElement('style'); css.textContent = 'body.aak-tab-sk #top .row2{display:none!important}'; document.head.appendChild(css);
+  var rz = function () { setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (e) { /* ignore */ } }, 60); };
+  var was = null, mvDone = false;
+  function tick() {
+    var P = window.PRISM; if (!P || !P.st) return;
+    var sk = !!P.st.sketching;
+    if (sk && !was && coarse() && !window.__aakNoTabletSketch) {
+      was = { l: document.body.classList.contains('lp-min'), r: document.body.classList.contains('rp-min') };
+      try { if (!was.l && window.AAKAR_LEFTPANEL) window.AAKAR_LEFTPANEL.minimise(); if (!was.r && window.AAKAR_RIGHTPANEL) window.AAKAR_RIGHTPANEL.minimise(); } catch (e) { /* ignore */ }
+      document.body.classList.add('aak-tab-sk'); mvDone = false; rz();
+    }
+    if (sk && was && !mvDone) { var bs = document.querySelectorAll('#akMV .h button'); if (bs.length) { mvDone = true; try { bs[bs.length - 1].click(); } catch (e) { /* ignore */ } } }
+    if (!sk && was) {
+      try { if (!was.l && window.AAKAR_LEFTPANEL) window.AAKAR_LEFTPANEL.restore(); if (!was.r && window.AAKAR_RIGHTPANEL) window.AAKAR_RIGHTPANEL.restore(); } catch (e) { /* ignore */ }
+      document.body.classList.remove('aak-tab-sk'); was = null; rz();
+    }
+  }
+  setInterval(tick, 300);
+})();
+</script>
+<script id="aakFrameSk">
+(function () {
+  'use strict';
+  // A sketch finished far from where the 3D camera is looking (or tiny / huge on screen) used to look like "nothing was created": frame it.
+  var was = false, n0 = 0;
+  setInterval(function () {
+    var P = window.PRISM; if (!P || !P.st || !P.st.doc) return;
+    var sk = !!P.st.sketching, nf = P.st.doc.features.length;
+    if (sk && !was) n0 = nf;
+    if (!sk && was && nf > n0) { setTimeout(function () { try { frame(P); } catch (e) { /* ignore */ } }, 250); }
+    was = sk;
+  }, 250);
+  function frame(P) {
+    var f = P.st.doc.features[P.st.doc.features.length - 1]; if (!f || f.type !== 'sketch' || !f.params || !f.params.data) return;
+    var sk = P.st.state && P.st.state.sketches && P.st.state.sketches.get(f.id); if (!sk) return; var plane = sk.plane, d = f.params.data, mn = [Infinity, Infinity], mx = [-Infinity, -Infinity], rmax = 0;
+    d.pts.forEach(function (q) { if (q.ref || q.snp) return; mn[0] = Math.min(mn[0], q.x); mn[1] = Math.min(mn[1], q.y); mx[0] = Math.max(mx[0], q.x); mx[1] = Math.max(mx[1], q.y); });
+    d.ents.forEach(function (e) { if (e.type === 'circle' && e.r > rmax) rmax = e.r; });
+    if (!isFinite(mn[0])) return;
+    mn = [mn[0] - rmax, mn[1] - rmax]; mx = [mx[0] + rmax, mx[1] + rmax];
+    var R = P.R, M = R.matrices(), c = [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2], to3 = P.F.to3;
+    var a = R.project(to3(plane, mn), M), b = R.project(to3(plane, mx), M), q = R.project(to3(plane, c), M);
+    var size = Math.hypot(a[0] - b[0], a[1] - b[1]), W = R.w || 1, H = R.h || 1;
+    var off = q[0] < 20 || q[1] < 20 || q[0] > W - 20 || q[1] > H - 20, tiny = size < 14, huge = size > 4 * Math.max(W, H);
+    if (off || tiny || huge) { P.fitView(); }
+  }
+})();
+</script>
 <script id="aakPartOrg">
 (function () {
   'use strict';
