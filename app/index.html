@@ -5350,8 +5350,22 @@ body.aaktouch #aakNavPill{display:flex}
   }
   function download(name, data, mime) {
     const blob = data instanceof Blob ? data : new Blob([data], { type: mime || 'application/octet-stream' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = name; a.rel = 'noopener'; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    const touch = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer:coarse)').matches);
+    setTimeout(() => { a.remove(); }, 1000); setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, touch ? 300000 : 4000);      // phones start the download late: do not revoke after 0.5 s
+    if (touch) {
+      try {
+        const old = document.getElementById('aakDlCard'); if (old) old.remove();
+        const c = document.createElement('div'); c.id = 'aakDlCard';
+        c.style.cssText = 'position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:2147483000;background:#162033;color:#e6eefc;border:1px solid #3a5a8c;border-radius:12px;padding:10px 14px;font:14px system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5);display:flex;gap:10px;align-items:center;max-width:94vw;flex-wrap:wrap';
+        const t = document.createElement('span'); t.textContent = name + ' \u2014 sent to your Downloads. Not there?'; c.appendChild(t);
+        const mk = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.style.cssText = 'background:#2563eb;color:#fff;border:0;border-radius:8px;padding:9px 14px;font:600 14px system-ui,sans-serif;min-height:40px'; b.onclick = fn; c.appendChild(b); return b; };
+        mk('Share / save to\u2026', async () => { try { const f = new File([blob], name, { type: blob.type || 'application/octet-stream' }); if (navigator.canShare && navigator.canShare({ files: [f] })) await navigator.share({ files: [f], title: name }); else window.open(url, '_blank'); } catch (e) { /* cancelled */ } });
+        const x = mk('Close', () => c.remove()); x.style.background = '#334155';
+        document.body.appendChild(c); setTimeout(() => { if (c.parentNode) c.remove(); }, 20000);
+      } catch (e) { /* ignore */ }
+    }
   }
   CAD.io = { exportSTL, exportOBJ, parseSTL, parseOBJ, importMesh, download };
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -10681,7 +10695,7 @@ function faceEdgeItems(loops) {
       if (st.pan) { st.pan.moved = true; view.cx = st.pan.cx + x - st.pan.x; view.cy = st.pan.cy + y - st.pan.y; draw(); return; }
       const d = st.drag;
       if (d) {
-        if (!d.moved && Math.hypot(x - (d.x != null ? d.x : d.x0), y - (d.y != null ? d.y : d.y0)) < 3) return;
+        if (!d.moved && Math.hypot(x - (d.x != null ? d.x : d.x0), y - (d.y != null ? d.y : d.y0)) < (window.__aakTol ? window.__aakTol(e, 3) : 3)) return;
         if (!d.moved && (d.kind === 'pt' || d.kind === 'ent')) push();
         d.moved = true;
         if (d.box) { d.x1 = x; d.y1 = y; draw(); return; }
@@ -14471,7 +14485,7 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
     if (st.drag) { updateHandleDrag(x, y, e.shiftKey); return; }
     if (st.nav) {
       const n = st.nav, dx = x - n.x, dy = y - n.y;
-      if (n.click && Math.hypot(x - n.x0, y - n.y0) < 4) return;
+      if (n.click && Math.hypot(x - n.x0, y - n.y0) < (window.__aakTol ? window.__aakTol(e, 4) : 4)) return;
       n.moved = true; n.click = false;
       if (n.kind === 'orbit' && !e.shiftKey) { window.AAKAR_ORBIT ? window.AAKAR_ORBIT(R, dx, dy) : (R.cam.yaw -= dx * 0.008, R.cam.pitch = Math.max(-1.5699, Math.min(1.5699, R.cam.pitch + dy * 0.008))); }
       else { const M = R.matrices(), px = R.pixelSize(R.cam.target, M), right = [M.view[0], M.view[4], M.view[8]], up = [M.view[1], M.view[5], M.view[9]]; R.cam.target = v3.add(R.cam.target, v3.add(v3.scale(right, -dx * px), v3.scale(up, dy * px))); }
@@ -21553,7 +21567,7 @@ precision mediump float; void main(){}`;
       if (broken || !Gs || e.pointerId !== Gs.id) return;
       e.stopImmediatePropagation();
       const p = local(e);
-      if (!Gs.moved) { if (Math.hypot(p[0] - Gs.x0, p[1] - Gs.y0) < 4) return; Gs.moved = true; Gs.x = Gs.x0; Gs.y = Gs.y0; }
+      if (!Gs.moved) { if (Math.hypot(p[0] - Gs.x0, p[1] - Gs.y0) < (window.__aakTol ? window.__aakTol(e, 4) : 4)) return; Gs.moved = true; Gs.x = Gs.x0; Gs.y = Gs.y0; }
       const dx = p[0] - Gs.x, dy = p[1] - Gs.y; Gs.x = p[0]; Gs.y = p[1];
       doDrag(Gs.act, dx, dy, p[0], p[1]);
     } catch (err) { fail(err); }
@@ -21744,7 +21758,7 @@ precision mediump float; void main(){}`;
   // ============================================================ Save as
   async function writeFile(fileName, data, mime, desc) {
     const blob = data instanceof Blob ? data : new Blob([data], { type: mime });
-    if (G.showSaveFilePicker) {
+    if (G.showSaveFilePicker && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
       try {
         const ext = '.' + fileName.split('.').pop(), accept = {}; accept[mime] = [ext];
         const h = await G.showSaveFilePicker({ suggestedName: fileName, types: [{ description: desc, accept }] });
@@ -21934,7 +21948,7 @@ precision mediump float; void main(){}`;
   // ------------------------------------------------------------------ writing files (Save dialog where the browser has one)
   async function writeFile(fileName, data, mime, desc) {
     const blob = data instanceof Blob ? data : new Blob([data], { type: mime });
-    if (G.showSaveFilePicker) {
+    if (G.showSaveFilePicker && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
       try {
         const ext = '.' + fileName.split('.').pop(), accept = {}; accept[mime] = [ext];
         const h = await G.showSaveFilePicker({ suggestedName: fileName, types: [{ description: desc, accept }] });
@@ -46532,6 +46546,10 @@ const SurfPath = (function () {
   }
   function mountPV() {
     if (!root || !root.classList.contains('open') || tab !== 'graphics') return;
+    if (!window.__aakForcePV && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer:coarse)').matches))) {
+      var h0 = root.querySelector('[data-pv]'); if (h0 && !h0.querySelector('.pvoff')) { var n0 = document.createElement('div'); n0.className = 'pvoff'; n0.style.cssText = 'padding:28px 18px;color:#9fb1d0;font-size:14px;text-align:center'; n0.textContent = 'Live preview is switched off on touch devices (a second graphics context can crash the tab). Pick a preset and press Apply or OK \u2014 the main view changes.'; h0.insertBefore(n0, h0.firstChild); }
+      return;
+    }
     destroyPV(); if (!demo) buildDemo();
     var host = root.querySelector('[data-pv]'), cfg = cfgFor(which); if (!host || !host.clientWidth) { requestAnimationFrame(mountPV); return; }
     var cv = document.createElement('canvas'); cv.dataset.pfAa = cfg.aa; cv.dataset.pfStencil = '1'; host.insertBefore(cv, host.firstChild);
@@ -47452,7 +47470,7 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
         const w = await h0.createWritable(); await w.write(blob); await w.close(); return { ok: true, name: h0.name, same: true };
       } catch (e) { HANDLES.delete(key); }                                         // moved / permission lost: fall back to asking once
     }
-    if (G.showSaveFilePicker) {
+    if (G.showSaveFilePicker && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
       try {
         const h = await G.showSaveFilePicker({ suggestedName: fileName, types: [{ description: 'Aakar file', accept: { [MIME]: [EXT] } }] });
         const w = await h.createWritable(); await w.write(blob); await w.close(); if (key) HANDLES.set(key, h); return { ok: true, name: h.name };
@@ -48383,7 +48401,7 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
   //   Orbit still works everywhere else; the first 4 px decide between "click" and "drag".
   (function () {
     const cvE = document.getElementById('cv'); if (!cvE) return;
-    if (cfg.dMode === undefined) cfg.dMode = 'any';                    // 'off' | 'sel' (selected face / edge only) | 'any'
+    if (cfg.dMode === undefined) cfg.dMode = (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer:coarse)').matches)) ? 'sel' : 'any';      // touch / pen: only the face or edge you already selected can be dragged directly                    // 'off' | 'sel' (selected face / edge only) | 'any'
     const modes = { off: 'Direct drag: off', sel: 'Direct drag: selected only', any: 'Direct drag: any face / edge' };
     const busy = () => { try { return !!(st.sketching || cardS || pickS || alignS || placeS || patS || stkS || hlS || htS || cpS || edgeS || drawS || teS || qbS || spick || document.body.classList.contains('overlay')); } catch (e) { return true; } };
     const dsegD = (p, a, b) => { const abx = b[0] - a[0], aby = b[1] - a[1], L = abx * abx + aby * aby, t = L > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / L)) : 0; return Math.hypot(p[0] - a[0] - abx * t, p[1] - a[1] - aby * t); };
@@ -48445,7 +48463,7 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
       return true;
     }
     P.hooks.pointerMove = (x, y, e) => {
-      if (DD && !DD.started) { if (Math.hypot(x - DD.x0, y - DD.y0) < 4) return prevMove ? prevMove(x, y, e) : false; if (!begin(x, y)) return prevMove ? prevMove(x, y, e) : false; }
+      if (DD && !DD.started) { if (Math.hypot(x - DD.x0, y - DD.y0) < (window.__aakTol ? window.__aakTol(e, 4) : 4)) return prevMove ? prevMove(x, y, e) : false; if (!begin(x, y)) return prevMove ? prevMove(x, y, e) : false; }
       if (DD && DD.started && cardS) {
         if (tip) tip.style.display = 'none';
         const S = cardS, d = DD; let v;
@@ -60219,6 +60237,7 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
 <script id="aakTablet">
 (function () {
   'use strict';
+  window.__aakTol = function (e, base) { var t = e && e.pointerType; return t === 'pen' ? Math.round(base * 2.4) : t === 'touch' ? Math.round(base * 3) : base; };
   // Touch / tablet sketching: give the drawing area the whole screen while a sketch is open, put the side panels back afterwards.
   var coarse = function () { try { return matchMedia('(pointer:coarse)').matches || (navigator.maxTouchPoints > 0 && innerWidth < 1500); } catch (e) { return false; } };
   var css = document.createElement('style'); css.textContent = 'body.aak-tab-sk #top .row2{display:none!important}'; document.head.appendChild(css);
