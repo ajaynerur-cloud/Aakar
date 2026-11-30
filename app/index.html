@@ -47223,7 +47223,7 @@ const SurfPath = (function () {
     shadows: [['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High (soft)']],
     edges: [['visible', 'Visible'], ['hidden', 'Hidden']]
   };
-  var DEF = Object.assign({ tooltips: true, calc: true, inchfrac: true, cgrp: true, instant3d: false, unit: 'mm', language: 'en', up: 'Z', homeView: 'iso', sketchView: 'top', askPlane: true, graphics: 'balanced', gfxv: 2 }, PRESETS.balanced);
+  var DEF = Object.assign({ tooltips: true, calcAuto: false, inchfrac: true, cgrp: true, instant3d: false, unit: 'mm', language: 'en', up: 'Z', homeView: 'iso', sketchView: 'top', askPlane: true, graphics: 'balanced', gfxv: 2 }, PRESETS.balanced);
   var LANGS = [['en', 'English', 'English'], ['de', 'Deutsch', 'German'], ['fr', 'Fran\u00e7ais', 'French'], ['es', 'Espa\u00f1ol', 'Spanish'], ['it', 'Italiano', 'Italian'], ['ja', '\u65e5\u672c\u8a9e', 'Japanese'], ['ko', '\ud55c\uad6d\uc5b4', 'Korean'], ['zh-CN', '\u7b80\u4f53\u4e2d\u6587', 'Chinese (Simplified)'], ['hi', '\u0939\u093f\u0928\u094d\u0926\u0940', 'Hindi'], ['ta', '\u0ba4\u0bae\u0bbf\u0bb4\u0bcd', 'Tamil']];
   var L10N = {
     en: ['Preferences', 'General', 'Units', 'Orientation', 'Graphics', 'Sketch', 'Reset to defaults', 'Cancel', 'Apply', 'OK'],
@@ -47422,7 +47422,7 @@ const SurfPath = (function () {
       [['mm', 'Millimetres'], ['cm', 'Centimetres'], ['m', 'Metres'], ['in', 'Inches'], ['ft', 'Feet']].map(function (u) { return '<button type="button" class="tile" data-set="unit" data-val="' + u[0] + '"><b>' + u[0] + '</b><small>' + u[1] + '</small></button>'; }).join('') +
       '</div><div class="card" style="margin-top:14px"><div class="row"><div class="lb">Conversion<small data-conv></small></div></div></div>' +
       '<div class="card" style="margin-top:10px"><div class="row"><div class="lb">Inch fractions (1/16)<small>With inches as the unit, lengths that fall on a sixteenth show as 32 1/4 instead of 32.25. Type 32 4/16 or 32 1/4 or 32.25 — all read the same. Other values stay decimal. The yellow Tape next to every length field (Alt+T) reads the value on an inch and mm tape.</small></div><button type="button" class="sw" data-toggle="inchfrac" aria-label="Inch fractions"></button></div></div>' +
-      '<div class="card" style="margin-top:10px"><div class="row"><div class="lb">Conversion calculator while typing a dimension<small>A small pop-up next to the field converts what you type (mm, cm, m, in, ft, fractions, feet-inches). Alt+U opens the full converter.</small></div><button type="button" class="sw" data-toggle="calc" aria-label="Conversion calculator"></button></div></div>' +
+      '<div class="card" style="margin-top:10px"><div class="row"><div class="lb">Show the converter automatically while typing a dimension<small>Off by default. Press Alt+U (or the Convert button) to open the converter only when you want it; it can be dragged anywhere.</small></div><button type="button" class="sw" data-toggle="calcAuto" aria-label="Automatic converter pop-up"></button></div></div>' +
       '<p class="note">Lengths are shown and typed in this unit: sketch dimensions, the shape panel, the points table, dialogs, the 3D labels and the selection info. Models stay stored in millimetres, so changing the unit never rescales existing geometry. You can also type a unit with the number (12 mm · 1/2 in · 2 ft · 3.5 cm). Drawing sheets, CAM, BIM and analysis panels still use millimetres.</p></section>' +
       /* orientation */
       '<section class="pane" data-pane="orientation"><h3>Orientation</h3><p class="sub">World axes and the view the model opens in.</p>' +
@@ -52650,7 +52650,7 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
   const doc = document, U = () => G.AakarU;
   const UN = ['mm', 'cm', 'm', 'in', 'ft'], MMU = { mm: 1, cm: 10, m: 1000, 'in': 25.4, ft: 304.8 }, DEC = { mm: 3, cm: 4, m: 6, 'in': 4, ft: 5 };
   const curUnit = () => (U() && MMU[U().unit()] ? U().unit() : 'mm');
-  const enabled = () => { const p = G.AakarPreferences; return !p || p.calc !== false; };
+  const enabled = () => { const p = G.AakarPreferences; return !!p && p.calcAuto === true; };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const rnd = (v, d) => { const f = Math.pow(10, d), r = Math.round(v * f) / f; return Object.is(r, -0) ? 0 : r; };
   const fmtU = (mm, u) => String(rnd(mm / MMU[u], DEC[u]));
@@ -52731,6 +52731,7 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
     '.acc-hd{display:flex;align-items:center;gap:7px;margin:0 0 6px}.acc-hd b{font-size:12.5px;color:#ffa862;letter-spacing:.01em}.acc-hd .sp{flex:1}',
     '.acc-hd button{background:none;border:0;color:#8fa0bb;cursor:pointer;font-size:14px;padding:0 3px;line-height:1}.acc-hd button:hover{color:#fff}',
     '#aakarCalcWin .acc-hd{padding:8px 0 4px;cursor:move;margin-bottom:4px}',
+    '#aakarCalcPop .acc-hd{cursor:move}',
     '.acc-val{font-size:16px;font-weight:700;color:#fff;margin:0 0 6px;min-height:21px}.acc-val small{font-size:11px;font-weight:500;color:#8fa0bb;margin-left:6px}.acc-val.bad{color:#ff8e8e;font-size:12.5px;font-weight:600}.acc-val.dim{color:#6f7f99;font-size:12px;font-weight:500}',
     '.acc-note{margin:-2px 0 6px;padding:3px 7px;border-radius:6px;background:#1e3a2a;color:#9ff0b6;font-size:11.5px}',
     '.acc-un{display:flex;align-items:center;gap:4px;margin:0 0 7px}.acc-un span{color:#8fa0bb;margin-right:2px;white-space:nowrap}',
@@ -52792,7 +52793,7 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
   }
   const rect = (e) => e.getBoundingClientRect();
   function placePop() {
-    if (!S) return; const vw = innerWidth, vh = innerHeight, w = pop.offsetWidth, h = pop.offsetHeight, er = rect(S.el), mg = 8;
+    if (!S || S.moved) return; const vw = innerWidth, vh = innerHeight, w = pop.offsetWidth, h = pop.offsetHeight, er = rect(S.el), mg = 8;
     const box = S.el.closest('.frm-pop,.dlg,.sk-dp,.sk-panel,#x81dim,.i3d-chip'), av = box ? rect(box) : er;
     const cands = [[er.left, er.bottom + 6], [er.left, er.top - h - 6], [av.left - w - 8, er.top], [av.right + 8, er.top], [av.left, av.bottom + 8], [av.left, av.top - h - 8]];
     if (box && box !== S.el) { cands.unshift([av.left - w - 8, Math.max(mg, er.top - 20)], [av.right + 8, Math.max(mg, er.top - 20)]); }
@@ -52809,12 +52810,18 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
     clearInterval(tm); tm = setInterval(() => { if (!S) return clearInterval(tm); const r = rect(S.el); if (!S.el.isConnected || !r.width || !r.height) return closePop(); placePop(); }, 280);
   }
   function closePop() { S = null; clearInterval(tm); pop.style.display = 'none'; }
+  pop.addEventListener('pointerdown', (e) => {
+    const hd = e.target.closest('.acc-hd'); if (!S || !hd || e.target.closest('button') || e.button !== 0) return; S.moved = true;
+    const r = rect(pop), dx = e.clientX - r.left, dy = e.clientY - r.top; try { hd.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
+    const mv = (ev) => { pop.style.left = Math.max(0, Math.min(innerWidth - 80, ev.clientX - dx)) + 'px'; pop.style.top = Math.max(0, Math.min(innerHeight - 40, ev.clientY - dy)) + 'px'; };
+    const up = () => { hd.removeEventListener('pointermove', mv); hd.removeEventListener('pointerup', up); }; hd.addEventListener('pointermove', mv); hd.addEventListener('pointerup', up);
+  });
   pop.addEventListener('click', (e) => {
     if (!S) return; const b = e.target.closest('[data-a],[data-u],[data-ins]'); if (!b) return;
     if (b.dataset.a === 'exp') { S.expanded = true; renderPop(); return; }
     if (b.dataset.a === 'x') { const el = S.el; closePop(); try { el.focus(); } catch (x) { /* ignore */ } return; }
     if (b.dataset.a === 'win') { openPanel(S.el.value, S.el); return; }
-    if (b.dataset.a === 'off') { setEnabled(false); closePop(); notify('Conversion pop-up is off — turn it on again in Preferences > Units'); return; }
+    if (b.dataset.a === 'off') { setEnabled(false); closePop(); notify('Automatic converter pop-up is off — Alt+U opens the converter when you need it'); return; }
     if (b.dataset.ins != null) { setVal(S.el, b.dataset.ins); renderPop(); return; }
     if (b.dataset.u) {                                                         // re-read the number in another unit, rewrite the field in its own unit
       const u = b.dataset.u, before = S.el.value.trim(), r = read(before, u); if (!r.mm && r.mm !== 0) return;
@@ -52875,9 +52882,9 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
 
   // ---------------------------------------------------------------------------------------------------- on / off
   function setEnabled(on) {
-    const p = G.AakarPreferences = Object.assign({}, G.AakarPreferences || {}, { calc: !!on });
-    try { const k = 'aakar.pref.safe.v1', o = JSON.parse(localStorage.getItem(k) || '{}') || {}; o.calc = !!on; localStorage.setItem(k, JSON.stringify(o)); } catch (e) { /* ignore */ }
-    if (!on) closePop(); return p.calc;
+    const p = G.AakarPreferences = Object.assign({}, G.AakarPreferences || {}, { calcAuto: !!on });
+    try { const k = 'aakar.pref.safe.v1', o = JSON.parse(localStorage.getItem(k) || '{}') || {}; o.calcAuto = !!on; localStorage.setItem(k, JSON.stringify(o)); } catch (e) { /* ignore */ }
+    if (!on) closePop(); return p.calcAuto;
   }
   G.AakarCalc = { closePop, read, rows, fracIn, ftIn, info, openPanel, closePanel, setEnabled, enabled, state: () => (S ? { unit: S.info.unit, aware: S.info.aware, text: S.text, mm: S.r && S.r.mm } : null), panelOpen: () => win.style.display === 'block' };
 })(typeof window !== 'undefined' ? window : globalThis);
