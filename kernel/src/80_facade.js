@@ -82,8 +82,8 @@ const kernel = {
   name: 'AakarKernel', version: AK.version, isAakarKernel: true,
   // --- primitives (the placement convention matches the Aakar replay: box corner and cylinder / cone base on the origin, sphere centred on it)
   box: (w, d, h) => prim(mkBox(pos(w, 'width'), pos(d, 'depth'), pos(h, 'height'))),
-  cylinder: (r, h) => prim(mkCone(pos(r, 'radius'), r, pos(h, 'height'))),
-  cone: (r, rt, h) => prim(mkCone(pos(r, 'radius'), Math.max(0, num(rt || 0, 'top radius')), pos(h, 'height'))),
+  cylinder: (r, h, segs) => prim(mkCone(pos(r, 'radius'), r, pos(h, 'height'), segs)),
+  cone: (r, rt, h, segs) => prim(mkCone(pos(r, 'radius'), Math.max(0, num(rt || 0, 'top radius')), pos(h, 'height'), segs)),
   sphere: (r) => prim(mkSphere(pos(r, 'radius'))),
   faces: (h) => evalExact(h).body.faces.map((f) => ({ kind: f.surf.kind, o: f.surf.o.slice(), x: f.surf.x.slice(), z: f.surf.z.slice(), r: f.surf.r, R: f.surf.R, k: f.surf.k, rev: !!f.rev })),
   /** full boundary of every face (for direct editing): loops of coedges in traversal order, each { id, fwd, kind:'line'|'circle'|'poly', p0, p1 (in traversal order), c,n,r,a0,a1 (circle) }, plus the outward normal of planar faces */

@@ -51,7 +51,7 @@ function mkPolyh(verts, faces) {
   } };
 }
 /** cylinder (rt === r) or frustum / cone (rt < r, rt may be 0), axis +z, base on z = 0 */
-function mkCone(r, rt, h) {
+function mkCone(r, rt, h, segs) {
   const apex = rt < 1e-12 * Math.max(r, 1);
   const k = ((apex ? 0 : rt) - r) / h;
   const bot = new Plane(frame([0, 0, 0], [0, 0, -1], [1, 0, 0]));
@@ -66,7 +66,7 @@ function mkCone(r, rt, h) {
   } else sideF = new Face(side, false, [[{ edge: eb, fwd: true }]]);
   const body = new Body(topF ? [botF, topF, sideF] : [botF, sideF]);
   return { body, inside: (p) => p[2] >= 0 && p[2] <= h && Math.hypot(p[0], p[1]) <= r + k * p[2], tess: (res) => {
-    const n = circleSegs(Math.max(r, rt), resTol(res, Math.max(r, rt)), res.minN), B = ring([0, 0], r, 0, n), o = [];
+    const n0 = circleSegs(Math.max(r, rt), resTol(res, Math.max(r, rt)), res.minN), n = segs && segs > n0 ? segs + (segs % 2) : n0, B = ring([0, 0], r, 0, n), o = [];
     for (let i = 0; i < n; i++) o.push({ pts: [[0, 0, 0], B[(i + 1) % n], B[i]], tag: botF });
     if (apex) { const A = [0, 0, h]; for (let i = 0; i < n; i++) o.push({ pts: [B[i], B[(i + 1) % n], A], tag: sideF }); }
     else {

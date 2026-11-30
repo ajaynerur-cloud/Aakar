@@ -63,6 +63,21 @@ AK._t = { Node, evaluate, toMesh, RES_EXACT, meshRes, soupVolume };
 
 /** point membership of a model node by the exact primitive definitions */
 function containsPoint(node, p) {
+  if (node.kind === 'brep') {   // an explicit B-rep (imported, or a healed result): majority of three ray casts through its tessellation
+    const ev = evaluate(node, RES_EXACT); if (!ev.soup) throw new Error('this body has no tessellation to test against');
+    const dirs = [[0.5773502691896258, 0.3141592653589793, 0.7547095802227720], [-0.2718281828459045, 0.8660254037844386, 0.4142135623730951], [0.1234567890123, -0.4472135954999579, 0.8854377448471490]].map((d) => V.mul(d, 1 / V.len(d)));
+    let votes = 0;
+    for (const d of dirs) {
+      let n = 0;
+      for (const t of ev.soup) {
+        const [a, b, c] = t.pts, e1 = V.sub(b, a), e2 = V.sub(c, a), pv = V.cross(d, e2), det = V.dot(e1, pv); if (Math.abs(det) < 1e-18) continue;
+        const tv = V.sub(p, a), u = V.dot(tv, pv) / det; if (u < 0 || u > 1) continue; const qv = V.cross(tv, e1), v = V.dot(d, qv) / det; if (v < 0 || u + v > 1) continue;
+        if (V.dot(e2, qv) / det > 0) n++;
+      }
+      if (n % 2) votes++;
+    }
+    return votes >= 2;
+  }
   if (node.kind === 'prim') return node.prim.inside(p);
   if (node.kind === 'xf') { const T = node.T, r = T.r, det = T.det(); const q = V.sub(p, T.t); const inv = [r[4] * r[8] - r[5] * r[7], r[2] * r[7] - r[1] * r[8], r[1] * r[5] - r[2] * r[4], r[5] * r[6] - r[3] * r[8], r[0] * r[8] - r[2] * r[6], r[2] * r[3] - r[0] * r[5], r[3] * r[7] - r[4] * r[6], r[1] * r[6] - r[0] * r[7], r[0] * r[4] - r[1] * r[3]].map(x => x / det); return containsPoint(node.child, [inv[0] * q[0] + inv[1] * q[1] + inv[2] * q[2], inv[3] * q[0] + inv[4] * q[1] + inv[5] * q[2], inv[6] * q[0] + inv[7] * q[1] + inv[8] * q[2]]); }
   const a = containsPoint(node.a, p), b = containsPoint(node.b, p);
