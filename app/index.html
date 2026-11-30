@@ -327,7 +327,7 @@ body.aaktouch #aakNavPill{display:flex}
       <p class="muted small">Relative values in the gizmo frame. Every edit is stored as an editable <b>Move</b> feature.</p>
     </div>
     <div class="card"><h3>Settings</h3>
-      <div class="grid2"><label>Grid snap (mm)</label><input type="text" inputmode="decimal" id="setSnap" value="1"><label>Angle snap (°)</label><input type="number" id="setAng" value="5" min="0" step="any"><label>Arc / curve facets</label><input type="number" id="setSeg" value="32" min="6" max="256"><label>Show grid</label><input type="checkbox" id="setGrid" checked></div>
+      <div class="grid2"><label>Grid snap (mm)</label><input type="text" inputmode="decimal" id="setSnap" value="1"><label>Angle snap (°)</label><input type="number" id="setAng" value="5" min="0" step="any"><label>Arc / curve facets</label><input type="number" id="setSeg" value="32" min="6" max="256"><label title="Vertical field of view of the perspective camera. Lower = flatter, less stretched; 0 would be orthographic">Perspective angle (°)</label><input type="number" id="setFov" value="30" min="10" max="70" step="1"><label>Show grid</label><input type="checkbox" id="setGrid" checked></div>
     </div>
     <div class="card small muted"><b>Model</b>: Sketch (K) → constrain → Extrude / Revolve / Sweep / Loft · 6-DOF gizmo · Shell / Fillet.<br><b>Surface</b>: exact NURBS extrude / revolve / loft / patch, CV editing, Thicken.<br><b>SubD</b>: cages, extrude / inset / crease, to solid.<br><b>BIM</b>: levels, walls, slabs, roofs, columns, beams, doors, windows, schedule, IFC4.<br><b>Analysis</b>: 3D frame FEA. <b>Drawing</b>: sheets → SVG / DXF / PDF.</div>
   </aside>
@@ -14427,6 +14427,8 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
   $('#chkSnap').onchange = (e) => { st.snapOn = e.target.checked; };
   $('#setSnap').onchange = (e) => { st.snapUser = true; st.snapStep = Math.max(0, window.AakarU ? (window.AakarU.parseNum(e.target.value) || 0) : (parseFloat(e.target.value) || 0)); };
   $('#setAng').onchange = (e) => { st.angStep = Math.max(0, parseFloat(e.target.value) || 0); };
+  (() => { let v = 30; try { const q = parseFloat(localStorage.getItem('aakar.fov')); if (q >= 10 && q <= 70) v = q; } catch (e0) { /* storage blocked */ } const inp = $('#setFov'); if (inp) inp.value = v; try { R.cam.fov = v * Math.PI / 180; R.fit && 0; } catch (e1) { /* renderer not ready */ }
+    if (inp) inp.onchange = (e) => { const q = Math.max(10, Math.min(70, parseFloat(e.target.value) || 30)); e.target.value = q; try { localStorage.setItem('aakar.fov', String(q)); } catch (e2) { /* ignore */ } R.cam.fov = q * Math.PI / 180; try { redraw(); } catch (e3) { /* ignore */ } }; })();
   $('#setSeg').onchange = (e) => { pushUndo(); st.doc.settings.seg = Math.max(6, Math.min(256, parseInt(e.target.value, 10) || 32)); settingsChanged(); };
   $('#setGrid').onchange = (e) => { st.showGrid = e.target.checked; redraw(); };
   $('#btnLeft').onclick = () => $('#left').classList.toggle('open');
