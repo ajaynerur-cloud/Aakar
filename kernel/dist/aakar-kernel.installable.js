@@ -2845,8 +2845,14 @@ G.AakarKernel = AK;
   const K = AK && AK.kernel; if (!K || K.hybrid) return;
   K.hybrid = function (primary, secondary, opts) {
     opts = opts || {}; const raw = secondary && secondary.raw; if (!primary || !secondary) throw new Error('hybrid kernel needs a primary and a secondary kernel');
-    const H = { name: 'AakarKernel + OpenCascade', isHybrid: true, primary, secondary, stats: { offloaded: 0, back: 0, foreign: 0, failed: 0 }, log: [] }, note = (s) => { H.log.push(s); if (H.log.length > 200) H.log.shift(); if (opts.onNote) { try { opts.onNote(s); } catch (e) { /* ignore */ } } };
+    const H = { name: 'AakarKernel + OpenCascade', isHybrid: true, primary, secondary, stats: { offloaded: 0, back: 0, foreign: 0, failed: 0, remembered: 0, routed: 0, msAakar: 0, msOcct: 0 }, log: [], policy: { booleans: opts.booleans || 'aakar-first' } }, note = (s) => { H.log.push(s); if (H.log.length > 200) H.log.shift(); if (opts.onNote) { try { opts.onNote(s); } catch (e) { /* ignore */ } } };
     const isF = (h) => !!(h && h.__foreign), F = (s) => ({ __foreign: true, s }), cache = new WeakMap(), rtol = opts.tol || 1e-6;
+    // efficiency: (1) a boolean AakarKernel already failed on is remembered by a signature of its operands (a regenerate builds new bodies, so identity is no use) and goes straight to OpenCascade next time,
+    // (2) policy.booleans = 'occt' sends every boolean of two exact bodies to OpenCascade, 'aakar-first' (default) tries AakarKernel first, (3) STEP conversions of a body are made once (cache), (4) time spent in each engine is counted.
+    const failMemo = new Set(), now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+    const sigOf = (op, a, b) => { try { const fc = (h) => { try { const i = primary.info ? primary.info(h) : null; return i && i.faces ? Object.keys(i.faces).reduce((q, k) => q + i.faces[k], 0) : 0; } catch (e) { return 0; } }; return op + '|' + fc(a) + ':' + Math.round(primary.volume(a) * 1e3) + '|' + fc(b) + ':' + Math.round(primary.volume(b) * 1e3); } catch (e) { return null; } };
+    H.setPolicy = (p) => { if (p && p.booleans) H.policy.booleans = p.booleans === 'occt' ? 'occt' : 'aakar-first'; return H.policy; };
+    H.forget = () => failMemo.clear();
     const toSec = (h) => { if (isF(h)) return h.s; let s = cache.get(h); if (!s) { s = secondary.stepImport(primary.stepExport(h)); cache.set(h, s); } return s; };
     const back = (s, op) => {   // OpenCascade result -> AakarKernel when it is analytic and agrees, else stays foreign
       try { const v = secondary.volume(s), p = primary.stepImport(secondary.stepExport(s)), pv = primary.volume(p); const vd = primary.validate ? primary.validate(p) : null;
@@ -2860,9 +2866,15 @@ G.AakarKernel = AK;
     const bool = (op, name) => (a, b) => {   // evaluated right away, so a failure is found here and not later in the app
       if (name === 'subtract' && !isF(a) && !isF(b) && K.nurbs && K.nurbs.cutExact && K.nurbs.isNurbs(a)) { const ex = K.nurbs.cutExact(a, b); if (ex) return ex; }
       if (!isF(a) && !isF(b) && K.nurbs && K.nurbs.boolExact && K.nurbs.isNurbs(a) && K.nurbs.isNurbs(b)) { const ex = K.nurbs.boolExact(op, a, b); if (ex) return ex; }
-      if (!isF(a) && !isF(b) && K.nurbs && (K.nurbs.isNurbs(a) || K.nurbs.isNurbs(b))) return offload(name, () => secondary[op](toSec(a), toSec(b)), 'AakarKernel has no booleans on freeform (NURBS) solids');
-      if (!isF(a) && !isF(b)) { try { const r = primary[op](a, b); primary.volume(r); return r; } catch (e) { return offload(name, () => secondary[op](toSec(a), toSec(b)), e); } }
-      H.stats.offloaded++; try { return back(secondary[op](toSec(a), toSec(b)), name); } catch (e) { H.stats.failed++; throw e; }
+      const timed = (eng, f) => { const t0 = now(); try { return f(); } finally { H.stats[eng] += now() - t0; } };
+      if (!isF(a) && !isF(b) && K.nurbs && (K.nurbs.isNurbs(a) || K.nurbs.isNurbs(b))) return timed('msOcct', () => offload(name, () => secondary[op](toSec(a), toSec(b)), 'AakarKernel has no booleans on freeform (NURBS) solids'));
+      if (!isF(a) && !isF(b)) {
+        const sig = sigOf(op, a, b);
+        if (H.policy.booleans === 'occt') { H.stats.routed++; H.stats.offloaded++; try { return timed('msOcct', () => back(secondary[op](toSec(a), toSec(b)), name)); } catch (e) { H.stats.failed++; note(name + ': OpenCascade failed (' + String(e.message || e).slice(0, 80) + ') - trying AakarKernel'); } }
+        else if (sig && failMemo.has(sig)) { H.stats.remembered++; try { return timed('msOcct', () => offload(name, () => secondary[op](toSec(a), toSec(b)), 'failed in AakarKernel before (remembered)')); } catch (e) { failMemo.delete(sig); } }
+        try { const r = timed('msAakar', () => { const q = primary[op](a, b); primary.volume(q); return q; }); return r; } catch (e) { if (sig) failMemo.add(sig); return timed('msOcct', () => offload(name, () => secondary[op](toSec(a), toSec(b)), e)); }
+      }
+      H.stats.offloaded++; try { return timed('msOcct', () => back(secondary[op](toSec(a), toSec(b)), name)); } catch (e) { H.stats.failed++; throw e; }
     };
     H.fuse = bool('fuse', 'union'); H.cut = bool('cut', 'subtract'); H.common = bool('common', 'intersect');
     // ---- measurements and output work on either kind of body
