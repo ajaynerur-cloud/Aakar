@@ -12314,8 +12314,8 @@ function faceEdgeItems(loops) {
   }
   // 8.75: one task-based grouping for every tab. Tools keep their ids; only the group a button sits in changes.
   const REGROUP = {
-    model: [['Sketch', ['Sketch', 'Sketch+', 'Ref images', 'Reference']], ['Start a solid', ['Shapes', 'Solid', 'Create']], ['Change a solid', ['Modify', 'Combine', 'Pattern', 'Face tools', 'Direct+', 'Exact tools']], ['Ready-made parts', ['Machine parts']], ['Assembly', ['Assembly']], ['Mate points', ['Mate points']], ['Animation', ['Animation']], ['Check & export', ['Inspect', 'Mesh', 'Export 3D', 'Exchange']], ['Examples', ['Sketch+ examples']], ['More', ['Guides', 'History', 'Parameters', 'Macros', 'Kernel', 'Help']]],
-    part: [['Sketch', ['Sketch', 'Ref images', 'Reference']], ['Start a solid', ['Create']], ['Change a solid', ['Modify', 'Face tools', 'Direct+', 'Exact tools']], ['Ready-made parts', ['Hole & library']], ['Check & export', ['Part data', 'Names', 'Recognize']], ['Examples', ['Examples']]],
+    model: [['Sketch', ['Sketch', 'Sketch+', 'Ref images', 'Reference']], ['Start a solid', ['Shapes', 'Solid', 'Create']], ['Change a solid', ['Modify', 'Combine', 'Pattern', 'Face tools', 'Direct+']], ['Ready-made parts', ['Machine parts']], ['Assembly', ['Assembly']], ['Mate points', ['Mate points']], ['Animation', ['Animation']], ['Check & export', ['Inspect', 'Mesh', 'Export 3D', 'Exchange']], ['Examples', ['Sketch+ examples']], ['More', ['Guides', 'History', 'Parameters', 'Macros', 'Kernel', 'Help']]],
+    part: [['Sketch', ['Sketch', 'Ref images', 'Reference']], ['Start a solid', ['Create']], ['Change a solid', ['Modify', 'Face tools', 'Direct+']], ['Ready-made parts', ['Hole & library']], ['Check & export', ['Part data', 'Names', 'Recognize']], ['Examples', ['Examples']]],
     partx: [['Sketch', ['Sketch', 'Sketch+', 'Ref images', 'Reference']], ['Change a solid', ['Shape', 'Shape+', 'Blend+', 'Patterns', 'Face tools']], ['Ready-made parts', ['Threads & coils']], ['Mould', ['Mould']], ['Weldment', ['Weldment']], ['Configure', ['Configure', 'Design table']], ['Check & export', ['Check']], ['Examples', ['Examples']], ['More', ['Kernel']]],
     form: [['Sketch', ['Sketch', 'Ref images']], ['Start a solid', ['Shapes', 'Solid', 'Loft & Sweep']], ['Change a solid', ['Edit shape', 'Form', 'Detail', 'Move', 'Merge', 'Repeat', 'Quick']], ['Pick', ['Pick']], ['Mate points', ['Mate points']], ['Animation', ['Animation']], ['More', ['Guides', 'Units']]],
     surface: [['Sketch', ['Sketch', 'Ref images', 'Reference']], ['Make surfaces', ['Exact surfaces', 'Surface+', 'Surface tools']], ['Change surfaces', ['Surface edit', 'Booleans & blends', 'Blends', 'Face tools']], ['Ready-made parts', ['Pattern vases']], ['Check & export', ['Analyse']]],
@@ -12348,14 +12348,13 @@ function faceEdgeItems(loops) {
   ];
   const UNI_SOLID = [
     ['Sketch', ['sketch', ['Shapes', 'frm-drr2', 'frm-drc2', 'frm-drl2', 'frm-drp2', 'frm-dre2', 'frm-drs2', 'frm-drq2'], ['3D sketch', 'sk3d', 'sk3e', 'skpr', 'sktr'], ['Reference image', 'refimg', 'refimp']]],
-    ['Create', ['extrude', 'revolve', 'sweep', ['Loft', 'loft', 'loftRail'], ['Primitives', 'box', 'cyl', 'sph', 'cone', 'tor', 'wedge', 'hex'], ['Hole', 'pthole', 'ptstd', 'thrtap'], ['Thread', 'pxthread', 'pxhsweep', 'thrlib', 'thrfit', 'thrprof'], ['Helix · Coil', 'pxhelix', 'pxcoil'], ['Machine parts', 'x9gear', 'x9spr', 'x9rot']]],
-    ['Modify', [['Fillet', 'fillet', 'fillet2', 'pxvfil', 'ikvfil', 'ikfblend', 'ikfull', 'iksetback', 'w2rfil'], 'chamfer', 'shell', 'pxdraft', 'pxrib', 'pxwrap', ['Split', 'pxsplit', 'w2split', 'pxsplitcurve'], ['Faces', 'w1o', 'w1t', 'w1fr', 'w1mf', 'solDelBtn', 'solReplBtn', 'planar', 'pxsrfcut', 'pxprojcut', 'pxsurfpath'], ['Direct edit', 'w1g', 'w1x', 'w2deform', 'w2wiz'], ['Combine', 'uni', 'sub', 'int', 'pxcombine'], 'heal']],
+    ['Create', ['extrude', 'revolve', 'sweep', ['Loft', 'loft', 'loftRail'], ['Primitives', 'box', 'cyl', 'sph', 'cone', 'tor', 'wedge', 'hex'], ['Hole', 'pthole', 'ptstd', 'thrtap', 'xhole'], ['Thread', 'pxthread', 'pxhsweep', 'thrlib', 'thrfit', 'thrprof'], ['Helix · Coil', 'pxhelix', 'pxcoil'], ['Machine parts', 'x9gear', 'x9spr', 'x9rot']]],
+    ['Modify', [['Fillet', 'fillet', 'fillet2', 'xvfil', 'pxvfil', 'ikvfil', 'ikfblend', 'ikfull', 'iksetback', 'w2rfil'], 'chamfer', 'shell', ['Draft', 'pxdraft', 'xdraft'], 'pxrib', 'pxwrap', ['Split', 'pxsplit', 'w2split', 'pxsplitcurve', 'xsplit'], ['Faces', 'w1o', 'w1t', 'w1fr', 'w1mf', 'solDelBtn', 'solReplBtn', 'planar', 'pxsrfcut', 'pxprojcut', 'pxsurfpath'], ['Direct edit', 'w1g', 'w1x', 'w2deform', 'w2wiz'], ['Combine', 'uni', 'sub', 'int', 'pxcombine'], 'heal']],
     ['Reference', ['rgGeom', 'rgCurves', ['Guides', 'gd-tape', 'gd-prot', 'gd-pt', 'gd-er', 'gd-vis', 'gd-clr']]],
     ['Mate points', ['mpAdd', 'mpAuto', 'mpTable', 'mpFast']],
     ['Animation', ['asm3Mates', 'asm3Anim']],
     ['Transform', ['w1m', 'mirror', ['Pattern', 'lpat', 'cpat', 'pxpat', 'pxcpat', 'pxfmir', 'w2fpat'], 'dup', 'del']],
-    ['Exact tools', ['xhole', 'xsplit', 'xmirror', 'xlin', 'xcir', 'xsec', 'xdist', 'xthick']],
-    ['Analyse', ['x10meas', 'x10sec', ['Part data', 'ptprop', 'ptmass', 'exactp', 'exactk'], ['Draft · Wall', 'pxdan', 'pxwall'], 'x10par', ['Names', 'iknames', 'ikfeat']]],
+    ['Analyse', ['x10meas', 'x10sec', ['Exact measure', 'xsec', 'xdist', 'xthick'], ['Part data', 'ptprop', 'ptmass', 'exactp', 'exactk'], ['Draft · Wall', 'pxdan', 'pxwall'], 'x10par', ['Names', 'iknames', 'ikfeat']]],
     ['Make', [['Assembly', 'x10asm', 'x10sess', 'x10ins', 'x10insw', 'x10mate', 'x10expl'], ['Quick joints', 'jtpin', 'jtslide', 'jtpinslide', 'jtball', 'jtscrew', 'jtgear', 'jtfixed', 'jtsurface', 'jtctl'], ['Mould', 'pxsplit', 'pxmold'], ['Weldment', 'pxweld', 'pxcut'], 'pxplace', ['Configure', 'pxcfg', 'ikdt', 'ikdtdim'], ['Convert', 'cvsrf', 'cvsdon', 'cvsdmg', 'cvfx', 'cvs2sd', 'cvn2sd'], ['Mesh', 'ikdecim', 'ikmcheck']]],
     ['Exchange', [['Exchange', 'x81skpIn', 'x81skpOut', 'x81plIn', 'x81plOut', 'x81obj', 'x81skm', 'x814glb', 'x814mf'], ['History', 'x81tlb', 'x81hist', 'x81dims']]],
     ['Examples', [['Examples', 'ptdemo', 'pxdemo1', 'pxdemo2', 'pxdemo3', 'skdemo1', 'skdemo2', 'skdemo3'], 'sambhav', 'ikmacro']]
@@ -13874,9 +13873,9 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
     st.sel = bodyByKey(t) ? { type: 'body', bodyId: t, bodyIds: [t] } : null; refreshPanels();
   }
   function selBody() { const b = st.sel && bodyByKey(st.sel.bodyId); if (!b) toast('Select a body', true); return b; }
-  function mirrorBody() { const bs = selBodies(); if (!bs.length) return toast('Select a body', true); const u0 = (st.undo || []).length; bs.forEach((b) => createViaFUI('mirror', 'Mirror ' + b.name, { body: b.key, plane: 'YZ', at: 'origin', offset: 0, keep: true })); collapseU(u0); }
-  function linearPattern() { const bs = selBodies(); if (!bs.length) return toast('Select a body', true); const u0 = (st.undo || []).length, mn = Infinity, g = bs.reduce((a, b) => { const bb = b.solid.bbox(); return [Math.min(a[0], bb.min[0]), Math.max(a[1], bb.max[0])]; }, [mn, -Infinity]); bs.forEach((b) => createViaFUI('linearPattern', 'Linear pattern', { body: b.key, n: 3, dx: Math.ceil(g[1] - g[0] + 10), dy: 0, dz: 0 })); collapseU(u0); }
-  function circularPattern() { const bs = selBodies(); if (!bs.length) return toast('Select a body', true); const u0 = (st.undo || []).length; bs.forEach((b) => createViaFUI('circularPattern', 'Circular pattern (about world Z)', { body: b.key, n: 6, angle: 360, cx: 0, cy: 0 })); collapseU(u0); }
+  function mirrorBody() { if (window.AAKAR_XTOOLS && window.AAKAR_XTOOLS.route && window.AAKAR_XTOOLS.route('mirror')) return; const bs = selBodies(); if (!bs.length) return toast('Select a body', true); const u0 = (st.undo || []).length; bs.forEach((b) => createViaFUI('mirror', 'Mirror ' + b.name, { body: b.key, plane: 'YZ', at: 'origin', offset: 0, keep: true })); collapseU(u0); }
+  function linearPattern() { if (window.AAKAR_XTOOLS && window.AAKAR_XTOOLS.route && window.AAKAR_XTOOLS.route('linear')) return; const bs = selBodies(); if (!bs.length) return toast('Select a body', true); const u0 = (st.undo || []).length, mn = Infinity, g = bs.reduce((a, b) => { const bb = b.solid.bbox(); return [Math.min(a[0], bb.min[0]), Math.max(a[1], bb.max[0])]; }, [mn, -Infinity]); bs.forEach((b) => createViaFUI('linearPattern', 'Linear pattern', { body: b.key, n: 3, dx: Math.ceil(g[1] - g[0] + 10), dy: 0, dz: 0 })); collapseU(u0); }
+  function circularPattern() { if (window.AAKAR_XTOOLS && window.AAKAR_XTOOLS.route && window.AAKAR_XTOOLS.route('circular')) return; const bs = selBodies(); if (!bs.length) return toast('Select a body', true); const u0 = (st.undo || []).length; bs.forEach((b) => createViaFUI('circularPattern', 'Circular pattern (about world Z)', { body: b.key, n: 6, angle: 360, cx: 0, cy: 0 })); collapseU(u0); }
   function duplicate() {
     const bs = selBodies(); if (!bs.length) return toast('Select a body', true);
     const g = bs.reduce((a, b) => { const bb = b.solid.bbox(); return [Math.min(a[0], bb.min[0]), Math.max(a[1], bb.max[0])]; }, [Infinity, -Infinity]), dx = Math.ceil(g[1] - g[0] + 10), u0 = (st.undo || []).length, made = [];
@@ -30609,6 +30608,8 @@ self.__H['img.trace'] = async (p, prog) => {
     else if (r.op === 'roundPrism') { if (!k.nurbs || !k.nurbs.roundPrism) throw new Error('this kernel cannot round freeform rims'); h = k.nurbs.roundPrism(replay(k, r.a, memo), r.r, r.which); if (!h) throw new Error('the exact rim round could not be repeated'); }
     else if (r.op === 'direct') { if (!k.direct || !k.direct[r.fn]) throw new Error('this kernel has no direct editing (' + r.fn + ')'); h = k.direct[r.fn].apply(null, [replay(k, r.a, memo)].concat(r.args)); if (!h) throw new Error('the direct edit could not be repeated'); }
     else if (r.op === 'moveFace' || r.op === 'deleteFace') { if (!k.nurbs) throw new Error('this kernel cannot edit freeform faces'); const base = replay(k, r.a, memo); h = r.op === 'moveFace' ? k.nurbs.moveFace(base, r.idx, r.dist) : k.nurbs.deleteFace(base, r.idx); if (!h) throw new Error('the exact face edit could not be repeated'); }
+    else if (r.op === 'draft') { if (!k.draft) throw new Error('this kernel has no draft angle (AakarKernel 1.12)'); h = k.draft(replay(k, r.a, memo), r.spec); }
+    else if (r.op === 'vfillet') { if (!k.filletVariable) throw new Error('this kernel has no variable fillet (AakarKernel 1.12)'); h = k.filletVariable(replay(k, r.a, memo), r.spec, r.r0, r.r1, r.opts); }
     else throw new Error('unknown recipe step ' + r.op);
     memo.set(key, h); return h;
   }
@@ -37404,6 +37405,7 @@ body.x855 #x86fab{display:none!important}
     return { above, below, volumes: [K.volume(above), K.volume(below)] };
   };
   /** remove everything on one side of a plane */
+  K._hs = halfSpace; K._frame = frame;
   K.trimPlane = (h, plane, keep) => K.common(h, halfSpace(h, vec3(plane.point, 'point'), vec3(plane.normal, 'normal'), keep === 'below' ? -1 : +1));
 
   // ------------------------------------------------------------ patterns (exact unions of copies)
@@ -37544,6 +37546,118 @@ body.x855 #x86fab{display:none!important}
 
   K.features = (K.features || []).concat(['mirror-exact', 'split', 'pattern-linear', 'pattern-circular', 'hole-wizard', 'interference', 'section', 'distance', 'closest-point', 'raycast', 'face-area', 'thickness', 'stl-export']);
   K.version = AK.version = '1.11.0';
+})(window.AakarKernel);
+
+</script>
+<script id="aakar-kernel-draft">
+// AakarKernel 1.12 - draft angle and variable-radius fillet.
+// DRAFT (exact): a flat face is tilted about the hinge line where it meets the neutral plane. The material between the old and the new plane is removed (angle > 0, the
+//   wall narrows along the pull direction) or added (angle < 0). The wedge is clipped by the flat neighbours of the face, so the result is made of booleans of planes only:
+//   volumes match closed forms to 1e-9. Limits: the face and all its neighbours must be flat, and the face must not face along the pull direction.
+// VARIABLE FILLET: a straight edge between two flat faces, radius changing linearly (optionally through a middle radius). The rolled surface is an oblique circular cone, which
+//   the kernel has no exact surface for yet, so the round is a faceted strip whose chord error is bounded by `tol` (default 0.2 % of the largest radius). The flat faces,
+//   the tangent lines and the end sections are exact. The result says so: node.__vfillet = { approx: true, tol, segments }.
+(function (AK) {
+  'use strict';
+  const K = AK && AK.kernel; if (!K || K.draft) return;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const len = (a) => Math.hypot(a[0], a[1], a[2]), unit = (a) => { const l = len(a); if (!(l > 0)) throw new Error('zero-length direction'); return mul(a, 1 / l); };
+  const PI_ = Math.PI, need = (c, m) => { if (!c) throw new Error(m); };
+  const rot = (v, k, a) => { const c = Math.cos(a), s = Math.sin(a); return add(add(mul(v, c), mul(cross(k, v), s)), mul(k, dot(k, v) * (1 - c))); };
+  const diag = (h) => { const b = K.bbox(h); return Math.max(1e-9, len(sub(b.max, b.min))); };
+
+  // ------------------------------------------------------------ draft angle
+  function planeRef(L, sel) {
+    let fl = null;
+    if (typeof sel === 'number') fl = L[sel];
+    else if (sel && sel.point && sel.normal) { const n = unit(sel.normal); fl = L.find((f) => f.kind === 'plane' && dot(f.n, n) > 1 - 1e-9 && Math.abs(dot(sub(sel.point, f.loops[0][0].p0), n)) < 1e-6); }
+    need(fl, 'face not found'); need(fl.kind === 'plane', 'draft needs a flat face');
+    const vs = []; fl.loops.forEach((l) => l.forEach((ce) => vs.push(ce.p0))); const c = mul(vs.reduce((a, v) => add(a, v), [0, 0, 0]), 1 / vs.length);
+    return { n: fl.n.slice(), o: fl.loops[0][0].p0.slice(), c, verts: vs };
+  }
+  function draftOne(cur, pl, ang, d, neutral) {
+    const L = K.faceLoops(cur), sc = diag(cur);
+    // the same plane again (indices changed after the previous face): nearest centre among the flat faces that lie on it
+    const cand = L.map((f, i) => ({ f, i })).filter((x) => x.f.kind === 'plane' && dot(x.f.n, pl.n) > 1 - 1e-9 && Math.abs(dot(sub(x.f.loops[0][0].p0, pl.o), pl.n)) < 1e-6 * sc + 1e-9);
+    need(cand.length, 'the face is no longer there'); const cen = (f) => { const vs = []; f.loops.forEach((l) => l.forEach((ce) => vs.push(ce.p0))); return mul(vs.reduce((a, v) => add(a, v), [0, 0, 0]), 1 / vs.length); };
+    cand.sort((a, b) => len(sub(cen(a.f), pl.c)) - len(sub(cen(b.f), pl.c))); const { f: fl, i } = cand[0];
+    const n = pl.n, t0 = cross(n, d); need(len(t0) > 1e-6, 'this face faces along the pull direction and cannot be drafted'); const t = unit(t0);
+    // hinge: face plane x neutral plane (neutral = the face corner farthest against the pull direction unless given)
+    const vs = []; fl.loops.forEach((l) => l.forEach((ce) => vs.push(ce.p0)));
+    let np = neutral; if (!np) { np = vs[0]; vs.forEach((v) => { if (dot(v, d) < dot(np, d)) np = v; }); }
+    const c = dot(n, d), no = dot(n, pl.o), dn = dot(d, np), det = 1 - c * c, a = (no - c * dn) / det, b = (dn - c * no) / det, q = add(mul(n, a), mul(d, b));
+    const A = Math.abs(ang); let n1 = rot(n, t, A), n2 = rot(n, t, -A); const np1 = (dot(n1, d) > dot(n2, d)) === (ang > 0) ? n1 : n2;    // angle > 0 leans toward the pull direction (narrows), angle < 0 leans away (widens)
+    const remove = ang > 0, nA = np1;
+    // neighbours (faces sharing an edge) must be flat
+    const ids = new Set(); fl.loops.forEach((l) => l.forEach((ce) => ids.add(ce.id))); const nb = [];
+    L.forEach((f, j) => { if (j === i) return; if (f.loops.some((l) => l.some((ce) => ids.has(ce.id)))) nb.push(f); });
+    nb.forEach((f) => need(f.kind === 'plane', 'draft needs flat neighbour faces (found a ' + f.kind + ')'));
+    const HS = K._hs; need(HS, 'kernel features missing');
+    let W = remove ? K.common(HS(cur, q, nA, +1), HS(cur, q, n, -1)) : K.common(HS(cur, q, n, +1), HS(cur, q, nA, -1));
+    nb.forEach((f) => { W = K.common(W, HS(cur, f.loops[0][0].p0, f.n, -1)); });
+    const res = remove ? K.cut(cur, W) : K.fuse(cur, W);
+    const v0 = K.volume(cur), v1 = K.volume(res); need(remove ? v1 < v0 - 1e-12 * v0 : v1 > v0 + 1e-12 * v0, 'the draft changed nothing (angle too small, or the face has no extent on the pull side)');
+    need(K.validate(res).ok, 'the drafted body failed validation'); const L2 = K.faceLoops(res);
+    const split = vs.some((v) => dot(v, d) < dot(np, d) - 1e-7 * sc);    // a neutral plane through the middle of the face leaves its lower part flat: the face splits in two
+    need(L2.length === L.length || (split && L2.length === L.length + 1), 'the draft changes the topology (the neighbours of the face are not simple flat sides)');
+    need(L2.some((f) => f.kind === 'plane' && dot(f.n, nA) > 1 - 1e-7), 'the drafted face was not found in the result');
+    return res;
+  }
+  /** spec: { faces: [index | {point, normal}], angle (degrees, > 0 narrows along the pull direction), pull: [x, y, z], neutral?: [x, y, z] } */
+  K.draft = (h, spec) => {
+    need(spec && Array.isArray(spec.faces) && spec.faces.length, 'draft needs { faces, angle, pull }'); need(Math.abs(spec.angle) > 1e-6 && Math.abs(spec.angle) < 45, 'angle must be 0 < |angle| < 45 degrees');
+    const d = unit(spec.pull || [0, 0, 1]), L = K.faceLoops(h), refs = spec.faces.map((s) => planeRef(L, s)); let cur = h;
+    refs.forEach((r) => { cur = draftOne(cur, r, spec.angle * Math.PI / 180, d, spec.neutral); });
+    return cur;
+  };
+
+  // ------------------------------------------------------------ variable-radius fillet on a straight edge between two flat faces
+  /** spec: { p0, p1, nA, nB (outward normals of the two faces), concave? (detected when omitted) }; radii r0 -> r1, optional middle radius opts.rm at opts.tm (0..1) */
+  K.filletVariable = (h, spec, r0, r1, opts) => {
+    opts = opts || {}; need(spec && spec.p0 && spec.p1 && spec.nA && spec.nB, 'needs { p0, p1, nA, nB }'); need(r0 > 0 && r1 > 0, 'radii must be positive');
+    const P0 = spec.p0, P1 = spec.p1, ed = sub(P1, P0), L = len(ed), dn = mul(ed, 1 / L), nA = unit(spec.nA), nB = unit(spec.nB), dg = diag(h);
+    need(Math.abs(dot(nA, nB)) < 1 - 1e-4, 'the faces are parallel'); let concave = spec.concave;
+    if (concave === undefined) {
+      const M = mul(add(P0, P1), 0.5), dl = 1e-4 * dg; let inA, inB; try { inA = K.contains(h, add(M, mul(sub(nA, nB), dl))); inB = K.contains(h, add(M, mul(sub(nB, nA), dl))); } catch (e) { throw new Error('cannot tell whether the edge is convex'); }
+      need(inA === inB, 'the edge is not a plain edge between two faces'); concave = !!inA;
+    }
+    let tA = unit(cross(nA, dn)), tB = unit(cross(nB, dn));
+    if (concave) { if (dot(tA, nB) < 0) tA = mul(tA, -1); if (dot(tB, nA) < 0) tB = mul(tB, -1); } else { if (dot(tA, nB) > 0) tA = mul(tA, -1); if (dot(tB, nA) > 0) tB = mul(tB, -1); }
+    const cg = dot(tA, tB), gam = Math.acos(Math.max(-1, Math.min(1, cg))); need(gam > 0.02 && gam < Math.PI - 0.02, 'the faces meet at too sharp or too flat an angle to round');
+    const bis = unit(add(tA, tB)), sweep = Math.PI - gam, rmax = Math.max(r0, r1, opts.rm || 0), tol = opts.tol || 0.002 * rmax, m = Math.max(6, Math.ceil(sweep / (2 * Math.acos(Math.max(0, 1 - tol / rmax))))), tm = opts.tm === undefined ? 0.5 : opts.tm;
+    const hasMid = opts.rm !== undefined && opts.rm > 0 && tm > 0.02 && tm < 0.98, st = hasMid ? [0, tm, 1] : [0, 1], R = (s) => hasMid ? (s <= tm ? r0 + (opts.rm - r0) * s / tm : opts.rm + (r1 - opts.rm) * (s - tm) / (1 - tm)) : r0 + (r1 - r0) * s;
+    const tlMax = rmax / Math.tan(gam / 2), ext = tlMax * 0.6 + rmax;
+    function section(s) {
+      const P = add(P0, mul(ed, s)), r = R(s), tl = r / Math.tan(gam / 2), cd = r / Math.sin(gam / 2), T1 = add(P, mul(tA, tl)), T2 = add(P, mul(tB, tl)), C = add(P, mul(bis, cd));
+      const u1 = mul(sub(T1, C), 1 / r), u2 = mul(sub(T2, C), 1 / r), sg = dot(cross(u1, u2), dn) > 0 ? 1 : -1, arc = [], dl = sweep / m, rho = Math.sqrt(dl / Math.sin(dl));
+      for (let j = 0; j <= m; j++) arc.push(add(C, mul(rot(u1, dn, sg * sweep * j / m), r * (j > 0 && j < m ? rho : 1))));     // interior points scaled so that the facets keep the area of the true arc
+      arc[0] = T1; arc[m] = T2;     // the end points are the exact tangent points
+      const apex = concave ? sub(P, mul(unit(add(nA, nB)), ext)) : add(P, mul(unit(add(nA, nB)), ext));
+      return { apex, arc };
+    }
+    const S = st.map(section), verts = [], idx = (k, j) => k * (m + 2) + j, faces = [];     // per station: apex + arc points (m + 1)
+    S.forEach((s) => { verts.push(s.apex); s.arc.forEach((p) => verts.push(p)); });
+    const tri = (a, b, c, hint) => { const n0 = cross(sub(verts[b], verts[a]), sub(verts[c], verts[a])), l = len(n0); if (l < 1e-14) return; let n = mul(n0, 1 / l); if (hint && dot(n, hint) < 0) n = mul(n, -1); faces.push({ loops: [[a, b, c]], n }); };
+    // end caps: fans from the apex
+    const last = S.length - 1;
+    for (let j = 0; j < m; j++) { tri(idx(0, 0), idx(0, 1 + j), idx(0, 2 + j), mul(dn, -1)); tri(idx(last, 0), idx(last, 1 + j), idx(last, 2 + j), dn); }
+    // sides: the polygon is apex, arc[0..m] (closed back to the apex); outward = e x dn with the orientation of the polygon
+    const poly0 = [S[0].apex].concat(S[0].arc), nw = poly0.reduce((acc, p, i) => add(acc, cross(p, poly0[(i + 1) % poly0.length])), [0, 0, 0]), og = dot(nw, dn) >= 0 ? 1 : -1;
+    for (let k = 0; k < last; k++) for (let i = 0; i <= m + 1; i++) {
+      const i2 = (i + 1) % (m + 2), a = idx(k, i), b = idx(k, i2), c = idx(k + 1, i2), d = idx(k + 1, i), e = sub(verts[b], verts[a]), hint = mul(cross(e, dn), og);
+      tri(a, b, c, hint); tri(a, c, d, hint);
+    }
+    const tool = K.polyhedron(verts, faces); need(K.volume(tool) > 0, 'could not build the rounding tool');
+    const node = concave ? K.fuse(h, tool) : K.cut(h, tool); const v0 = K.volume(h), v1 = K.volume(node);
+    need(concave ? v1 > v0 : v1 < v0, 'the rounding changed nothing'); need(K.validate(node).ok, 'the rounded body failed validation');
+    const kq = 1 / Math.tan(gam / 2) - (PI_ - gam) / 2; let expV = 0; for (let k = 0; k + 1 < st.length; k++) { const a0 = R(st[k]), b0 = R(st[k + 1]); expV += L * (st[k + 1] - st[k]) * (a0 * a0 + a0 * b0 + b0 * b0) / 3 * kq; }
+    need(Math.abs(Math.abs(v1 - v0) - expV) <= 0.03 * expV, 'the round does not fit: the radius is too large for these faces, or other geometry meets the edge ends');
+    node.__vfillet = { approx: true, tol, segments: m, concave, stations: st.length, gamma: gam };
+    return node;
+  };
+  K.features = (K.features || []).concat(['draft', 'variable-fillet']);
+  K.version = AK.version = '1.12.0';
 })(window.AakarKernel);
 
 </script>
@@ -60608,6 +60722,33 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
         note: 'Copies that touch or overlap are joined into one exact body.', apply: function (v) { return { body: v.body, axis: v.axis, cx: num(v.cx, 0), cy: num(v.cy, 0), cz: num(v.cz, 0), n: Math.round(num(v.n, 6)), angle: num(v.angle, 360) }; } };
     };
 
+    // ---- draft angle (flat faces, exact)
+    C.featNames.xDraft = 'Draft (exact)'; C.featNames.xVFillet = 'Variable fillet (exact kernel)';
+    C.featExt.xDraft = function (f, st2, h) {
+      var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); var k = ready(); if (typeof k.draft !== 'function') throw new Error('Draft needs AakarKernel 1.12 as the exact kernel');
+      var rec = recOf(b.solid); return putResult(st2, h, b, f, { op: 'draft', a: rec, spec: { faces: p.faces, angle: num(p.angle, 3), pull: p.pull || [0, 0, 1] } });
+    };
+    P.FUI.xDraft = function (f, stt) {
+      var p = f.params;
+      return { fields: [{ key: 'body', label: 'Solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } }, { key: 'angle', label: 'Draft angle (deg; negative widens)', value: num(p.angle, 3) },
+        { key: 'pullk', label: 'Pull direction (the wall narrows along it)', value: p.pullk || '+z', options: AXOPT }],
+        note: (p.faces ? p.faces.length : 0) + ' flat face(s). The hinge is the face edge farthest against the pull direction. Neighbouring faces must be flat.',
+        apply: function (v) { return Object.assign({}, p, { body: v.body, angle: num(v.angle, 3), pullk: v.pullk, pull: AX[v.pullk] || [0, 0, 1] }); } };
+    };
+    // ---- variable-radius fillet on straight edges between flat faces
+    C.featExt.xVFillet = function (f, st2, h) {
+      var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); var k = ready(); if (typeof k.filletVariable !== 'function') throw new Error('Variable fillet needs AakarKernel 1.12 as the exact kernel');
+      var rec = recOf(b.solid); (p.edges || []).forEach(function (e) { rec = { op: 'vfillet', a: rec, spec: e, r0: num(p.r0, 2), r1: num(p.r1, 5), opts: num(p.rm, 0) > 0 ? { rm: +p.rm, tm: num(p.tm, 0.5) } : {} }; });
+      if (!(p.edges || []).length) throw new Error('No edge selected'); return putResult(st2, h, b, f, rec);
+    };
+    P.FUI.xVFillet = function (f, stt) {
+      var p = f.params;
+      return { fields: [{ key: 'body', label: 'Solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } }, { key: 'r0', label: 'Radius at the start of the edge (mm)', value: num(p.r0, 2) }, { key: 'r1', label: 'Radius at the end (mm)', value: num(p.r1, 5) },
+        { key: 'rm', label: 'Middle radius (mm, 0 = straight change)', value: num(p.rm, 0) }, { key: 'tm', label: 'Middle radius position (0..1 along the edge)', value: num(p.tm, 0.5), show: function (v) { return num(v.rm, 0) > 0; } }],
+        note: (p.edges ? p.edges.length : 0) + ' edge(s). Flat tangent lines and ends are exact; the rolled surface is a faceted strip (error about 0.2 % of the radius).',
+        apply: function (v) { return Object.assign({}, p, { body: v.body, r0: num(v.r0, 2), r1: num(v.r1, 5), rm: num(v.rm, 0), tm: num(v.tm, 0.5) }); } };
+    };
+
     // ---------------------------------------------------------------- commands (buttons)
     async function make(type, title, prm, nm) { try { var f = await P.createViaFUI(type, title, prm); if (f) { f.name = nm + ' ' + (P.bodyByKey(prm.body) || {}).name; P.refreshPanels(); } } catch (e) { P.toast(title + ': ' + e.message, true); } }
     function cmdSplit() { var b = selBody(); if (!b) return; var prm = { body: b.key, axis: 'z', offset: Math.round(((b.solid.bbox().min[2] + b.solid.bbox().max[2]) / 2) * 100) / 100, keep: 'both' }; make('xSplit', 'Split body (exact)', prm, 'Split'); }
@@ -60617,10 +60758,25 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
       else { var bb = b.solid.bbox(); prm.x = +((bb.min[0] + bb.max[0]) / 2).toFixed(3); prm.y = +((bb.min[1] + bb.max[1]) / 2).toFixed(3); prm.z = +bb.max[2].toFixed(3); prm.dirk = '-z'; }
       make('xHole', 'Hole (exact)', prm, 'Hole in');
     }
-    function cmdMirror() { var b = selBody(); if (b) make('xMirror', 'Mirror (exact)', { body: b.key, axis: 'x', offset: 0, keep: 'merge' }, 'Mirror'); }
+    function cmdMirror() { var b = selBody(); if (b) make('xMirror', 'Mirror (exact)', { body: b.key, axis: 'x', offset: 0, keep: 'copy' }, 'Mirror'); }
     function cmdLin() { var b = selBody(); if (!b) return; var bb = b.solid.bbox(); make('xLinPat', 'Linear pattern (exact)', { body: b.key, axis: '+x', n: 3, spacing: Math.ceil(bb.max[0] - bb.min[0] + 10) }, 'Pattern of'); }
     function cmdCir() { var b = selBody(); if (b) make('xCirPat', 'Circular pattern (exact)', { body: b.key, axis: '+z', cx: 0, cy: 0, cz: 0, n: 6, angle: 360 }, 'Pattern of'); }
 
+    function cmdDraft() {
+      var b = selBody(); if (!b) return; var s = P.st.sel; if (!(s && s.type === 'face' && s.faces && s.faces.length)) return P.toast('Select one or more flat faces first (Face filter, Shift-click for several)', true);
+      var faces = []; for (var i = 0; i < s.faces.length; i++) { var fc = b.solid.F[s.faces[i]]; if (!fc || fc.group) return P.toast('Draft needs flat faces only', true); var c = b.solid.faceCentroid(s.faces[i]); faces.push({ point: [+c[0].toFixed(6), +c[1].toFixed(6), +c[2].toFixed(6)], normal: fc.n.slice() }); }
+      make('xDraft', 'Draft angle (exact)', { body: b.key, faces: faces, angle: 3, pullk: '+z', pull: [0, 0, 1] }, 'Draft');
+    }
+    function cmdVFillet() {
+      var b = selBody(); if (!b) return; var s = P.st.sel; if (!(s && s.type === 'edge' && s.edges && s.edges.length)) return P.toast('Select one or more straight edges first (Edge filter, Shift-click for several)', true);
+      var V = b.solid.V, edges = [];
+      for (var i = 0; i < s.edges.length; i++) { var le = s.edges[i]; if (!le || !le.segs || !le.segs.length || !le.faces || le.faces.length < 2) return P.toast('Pick a plain edge between two faces', true);
+        var pts = []; le.segs.forEach(function (sg) { pts.push(V[sg[0]], V[sg[1]]); }); var a0 = pts[0], p0 = pts.reduce(function (m, q) { return Math.hypot.apply(null, sub(q, a0)) > Math.hypot.apply(null, sub(m, a0)) ? q : m; }, a0), p1 = pts.reduce(function (m, q) { return Math.hypot.apply(null, sub(q, p0)) > Math.hypot.apply(null, sub(m, p0)) ? q : m; }, p0);
+        var L = Math.hypot.apply(null, sub(p1, p0)), u = mul(sub(p1, p0), 1 / (L || 1)); if (!(L > 1e-9) || pts.some(function (q) { var d = sub(q, p0); return Math.hypot.apply(null, sub(d, mul(u, dot(d, u)))) > 1e-6 * Math.max(1, L); })) return P.toast('Variable fillet needs straight edges', true);
+        var fa = b.solid.F[le.faces[0]], fb = b.solid.F[le.faces[1]]; if (fa.group || fb.group) return P.toast('Both faces next to the edge must be flat', true);
+        edges.push({ p0: p0.map(function (x) { return +x.toFixed(6); }), p1: p1.map(function (x) { return +x.toFixed(6); }), nA: fa.n.slice(), nB: fb.n.slice() }); }
+      make('xVFillet', 'Variable fillet (exact kernel)', { body: b.key, edges: edges, r0: 2, r1: 5, rm: 0, tm: 0.5 }, 'Variable fillet');
+    }
     function qk() { var k = ready(); if (typeof k.section !== 'function') { var A = window.AakarKernel && window.AakarKernel.kernel; if (A && typeof A.section === 'function' && k === A) return A; throw new Error('Measurements need AakarKernel as the exact kernel'); } return k; }
     function handleOf(b) { return X.replay(recOf(b.solid)); }
     var fmt = function (x) { return (Math.round(x * 1e4) / 1e4).toString(); };
@@ -60643,23 +60799,31 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
       var b = selBody(); if (!b) return; try { var k = qk(), r = k.thickness(handleOf(b)); var msg = isFinite(r.min) ? 'Thinnest wall about ' + fmt(r.min) + ' mm (sampled at ' + r.sampled + ' spots)' : 'No wall found'; P.toast(msg); P.status(msg); } catch (e) { P.toast('Wall thickness: ' + e.message, true); }
     }
     var IC = {
+      draft: '<path d="M6 20V6h6l6 14z"/><path d="M6 20h12"/>', vfil: '<path d="M4 20V4"/><path d="M4 20h16"/><path d="M4 14c6 0 6 6 12 6"/>',
       split: '<path d="M3 12h18" stroke-dasharray="3 2"/><rect x="5" y="4" width="14" height="16" rx="1"/>', hole: '<rect x="3" y="5" width="18" height="14" rx="1"/><circle cx="12" cy="12" r="3.5"/>',
       mirror: '<path d="M12 3v18" stroke-dasharray="3 2"/><path d="M9 7L4 12l5 5z"/><path d="M15 7l5 5-5 5z"/>', lin: '<rect x="3" y="9" width="5" height="6"/><rect x="10" y="9" width="5" height="6"/><rect x="17" y="9" width="4" height="6"/>',
       cir: '<circle cx="12" cy="12" r="8" stroke-dasharray="2 3"/><circle cx="12" cy="4" r="2"/><circle cx="19" cy="14" r="2"/><circle cx="5" cy="14" r="2"/>', sec: '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h16"/><path d="M7 15h10" />',
       dist: '<path d="M4 6v12M20 6v12M4 12h16"/><path d="M7 9l-3 3 3 3M17 9l3 3-3 3"/>', thick: '<rect x="4" y="9" width="16" height="6"/><path d="M12 4v5M12 15v5"/>'
     };
     var ITEMS = [
-      ['xsplit', 'Split', cmdSplit, 'Split a body with a plane into two exact bodies', IC.split],
-      ['xhole', 'Hole', cmdHole, 'Exact hole wizard: through / blind, counterbore, countersink, drill tip. Select a flat face first to place it there', IC.hole],
-      ['xmirror', 'Mirror', cmdMirror, 'Exact mirror about a plane (join, new body or replace)', IC.mirror],
-      ['xlin', 'Linear', cmdLin, 'Exact linear pattern of the selected body', IC.lin],
-      ['xcir', 'Circular', cmdCir, 'Exact circular pattern of the selected body about an axis', IC.cir],
+      ['xdraft', 'Draft (exact)', cmdDraft, 'Exact draft angle on flat faces: select the faces first', IC.draft],
+      ['xvfil', 'Variable fillet (exact kernel)', cmdVFillet, 'Fillet whose radius changes along a straight edge: select the edges first', IC.vfil],
+      ['xhole', 'Hole (exact)', cmdHole, 'Exact hole wizard: through / blind, counterbore, countersink, drill tip. Select a flat face first to place it there', IC.hole],
+      ['xsplit', 'Split (exact)', cmdSplit, 'Split a body with a plane into two exact bodies', IC.split],
       ['xsec', 'Section area', cmdSection, 'Area of the cross-section of a body at a plane', IC.sec],
       ['xdist', 'Distance', cmdDistance, 'Shortest distance between two bodies', IC.dist],
       ['xthick', 'Wall thickness', cmdThick, 'Thinnest wall of the selected body (sampled)', IC.thick]
     ];
     P.addGroup('model', 'Exact tools', ITEMS, 'Pattern'); P.addGroup('part', 'Exact tools', ITEMS, 'Modify');
-    window.AAKAR_XTOOLS = { split: cmdSplit, hole: cmdHole, mirror: cmdMirror, linear: cmdLin, circular: cmdCir, section: cmdSection, distance: cmdDistance, thickness: cmdThick };
+    // Mirror / Linear / Circular: the existing buttons take the exact route by themselves when ONE body with an exact history is selected (otherwise they run as before)
+    var ROUTE = { mirror: cmdMirror, linear: cmdLin, circular: cmdCir };
+    function exactSingle() {
+      try { if (X.state !== 'ready' || !X.kernel) return null; var s = P.st.sel; if (!s) return null; var ids = s.type === 'body' && s.bodyIds && s.bodyIds.length ? s.bodyIds : [s.bodyId]; if (ids.length !== 1) return null;
+        var b = P.bodyByKey(ids[0]); if (!b || !b.solid || !(X.recipeOf(b.solid) || (X.polyRecipe && X.polyRecipe(b.solid)))) return null; return b; } catch (e) { return null; }
+    }
+    /** called first by the existing Mirror / Linear / Circular commands: true = handled here (exact route), false = the old tool carries on */
+    function route(name) { if (window.AAKAR_XROUTE === false || !ROUTE[name] || !exactSingle()) return false; ROUTE[name](); return true; }
+    window.AAKAR_XTOOLS = { route: route, exactSingle: exactSingle, draft: cmdDraft, vfillet: cmdVFillet, split: cmdSplit, hole: cmdHole, mirror: cmdMirror, linear: cmdLin, circular: cmdCir, section: cmdSection, distance: cmdDistance, thickness: cmdThick };
   }
 })();
 </script>

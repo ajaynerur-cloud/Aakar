@@ -36,6 +36,7 @@
     return { above, below, volumes: [K.volume(above), K.volume(below)] };
   };
   /** remove everything on one side of a plane */
+  K._hs = halfSpace; K._frame = frame;
   K.trimPlane = (h, plane, keep) => K.common(h, halfSpace(h, vec3(plane.point, 'point'), vec3(plane.normal, 'normal'), keep === 'below' ? -1 : +1));
 
   // ------------------------------------------------------------ patterns (exact unions of copies)
