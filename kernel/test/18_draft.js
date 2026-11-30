@@ -39,9 +39,14 @@ run('variable fillet (exact rolling ball)', () => {
   T('constant radius is a cylinder identical to the exact fillet', kinds(cst).cylinder === 1 && rel(K.volume(cst), K.volume(exr)) < 1e-6, K.volume(cst) + ' vs ' + K.volume(exr));
   const rv = K.filletVariable(B(), e, 6, 2, ex1()); T('reverse direction 6 -> 2 gives the mirror volume', rel(K.volume(rv), K.volume(r)) < 1e-4);
   const v1k = K.filletVariable(B(), { p0: [40, 30, 0], p1: [40, 30, 20], nA: [1, 0, 0], nB: [0, 1, 0] }, 1, 4, ex1()); T('vertical edge, 1 -> 4 mm', K.validate(v1k).ok && kinds(v1k).cone === 1 && rel(V0 - K.volume(v1k), 20 * (1 + 4 + 16) / 3 * kk(PI / 2)) < 1e-2, (V0 - K.volume(v1k)).toFixed(3));
-  const m = K.filletVariable(B(), e, 2, 2, { rm: 5, tm: 0.5 }), em = 2 * (15 * (4 + 10 + 25) / 3) * kk(PI / 2);
-  T('middle radius 5 at mid edge: valid, volume close, flagged as faceted when the cone joint cannot be welded', K.validate(m).ok && rel(V0 - K.volume(m), em) < 5e-3 && (m.__vfillet.exact || m.__vfillet.approx), (V0 - K.volume(m)).toFixed(3) + ' vs ' + em.toFixed(3) + ' ' + (m.__vfillet.exact ? 'exact' : 'approx'));
-  T('exactOnly refuses what it cannot make exact', m.__vfillet.exact || !!thr(() => K.filletVariable(B(), e, 2, 2, ex1({ rm: 5, tm: 0.5 }))));
+  const m = K.filletVariable(B(), e, 2, 2, ex1({ rm: 5, tm: 0.5 })), em = 2 * (15 * (4 + 10 + 25) / 3) * kk(PI / 2);
+  T('middle radius 5 at mid edge: exact (two cones sharing a planar joint)', K.validate(m).ok && m.__vfillet.exact === true && kinds(m).cone === 2 && rel(V0 - K.volume(m), em) < 2e-2, (V0 - K.volume(m)).toFixed(3) + ' vs ' + em.toFixed(3));
+  const mc = K.filletVariable(B(), e, 2, 6, ex1({ rm: 3, tm: 0.5 })); T('2 -> 3 -> 6 with the middle radius off the straight line', K.validate(mc).ok && kinds(mc).cone === 2 && V0 - K.volume(mc) > 0, (V0 - K.volume(mc)).toFixed(3));
+  const ml = K.filletVariable(B(), e, 2, 6, ex1({ rm: 4, tm: 0.5 })); T('middle radius on the straight line is one and the same cone', rel(V0 - K.volume(ml), V0 - K.volume(r)) < 1e-4);
+  const mcy = K.filletVariable(B(), e, 2, 6, ex1({ rm: 2, tm: 0.7 })); T('constant then growing: a cylinder joined to a cone', K.validate(mcy).ok && kinds(mcy).cylinder === 1 && kinds(mcy).cone === 1, JSON.stringify(kinds(mcy)));
+  const rcm = K.fuse(K.box(40, 30, 10), K.box(10, 30, 30)), cem = { p0: [10, 0, 10], p1: [10, 30, 10], nA: [0, 0, 1], nB: [1, 0, 0] };
+  const cmm = K.filletVariable(rcm, cem, 2, 2, ex1({ rm: 5, tm: 0.5 })); T('concave middle radius adds material (two cones)', K.validate(cmm).ok && kinds(cmm).cone === 2 && rel(K.volume(cmm) - K.volume(rcm), em) < 2e-2, (K.volume(cmm) - K.volume(rcm)).toFixed(3));
+  let rg = null; try { K.filletVariable(B(), e, 25, 25); } catch (x) { rg = x; } T('a radius that does not fit is refused and the largest fitting one is reported', !!rg && rg.maxRadius > 15 && rg.maxRadius < 20.01 && /largest/.test(rg.message), rg && rg.message);
   const Lb = K.fuse(K.box(40, 30, 10), K.box(10, 30, 30)), ce = { p0: [10, 0, 10], p1: [10, 30, 10], nA: [0, 0, 1], nB: [1, 0, 0] }, v1 = K.volume(Lb), cr = K.filletVariable(Lb, ce, 2, 5, ex1());
   const ecn = 30 * (4 + 10 + 25) / 3 * kk(PI / 2); T('concave edge adds material (true cone)', rel(K.volume(cr) - v1, ecn) < 1e-2 && kinds(cr).cone === 1 && cr.__vfillet.concave === true && K.validate(cr).ok, (K.volume(cr) - v1).toFixed(3) + ' vs ' + ecn.toFixed(3));
   const cc = K.filletVariable(Lb, ce, 3, 3, ex1()); T('concave constant radius is a cylinder', kinds(cc).cylinder === 1 && K.validate(cc).ok);

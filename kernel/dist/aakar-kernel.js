@@ -4142,7 +4142,7 @@ G.AakarKernel = AK;
   K.filletVariableFaceted = (h, spec, r0, r1, opts) => {
     opts = opts || {}; need(spec && spec.p0 && spec.p1 && spec.nA && spec.nB, 'needs { p0, p1, nA, nB }'); need(r0 > 0 && r1 > 0, 'radii must be positive');
     const P0 = spec.p0, P1 = spec.p1, ed = sub(P1, P0), L = len(ed), dn = mul(ed, 1 / L), nA = unit(spec.nA), nB = unit(spec.nB), dg = diag(h);
-    need(Math.abs(dot(nA, nB)) < 1 - 1e-4, 'the faces are parallel'); let concave = spec.concave;
+    need(Math.abs(dot(nA, nB)) < 1 - 1e-4, 'the faces are parallel: there is no edge between them to round'); let concave = spec.concave;
     if (concave === undefined) {
       const M = mul(add(P0, P1), 0.5), dl = 1e-4 * dg; let inA, inB; try { inA = K.contains(h, add(M, mul(sub(nA, nB), dl))); inB = K.contains(h, add(M, mul(sub(nB, nA), dl))); } catch (e) { throw new Error('cannot tell whether the edge is convex'); }
       need(inA === inB, 'the edge is not a plain edge between two faces'); concave = !!inA;
@@ -4230,8 +4230,57 @@ G.AakarKernel = AK;
     // whose normal bisects the two centre-line directions, so the joint is cut there (not square to the edge) and the surfaces fit without a gap
     const cdir = (k) => unit(add(ed, mul(bis, slope(k) / sh)));
     const knotPlane = (j) => ({ q: T1(j, kn[j]), n: unit(add(cdir(j - 1), cdir(j))) });
+    // A middle radius joins two cones. Booleans of two separately tessellated cones cannot be welded along their joint curve, so the whole rolling body is
+    // tessellated by hand as ONE solid: the joint points are computed once on the joint plane and shared by both cone strips.
+    const rollingSolid = () => {
+      const faces = [], soup = [], face = (surf) => { const f = new AK.Face(surf, false, []); faces.push(f); return f; };
+      const mkPlane = (o, n) => { const x = unit(cross(n, Math.abs(n[0]) < 0.6 ? [1, 0, 0] : [0, 1, 0])); return new AK.Plane({ o: o.slice(), x, y: cross(n, x), z: n }); };
+      const tri = (tag, a, b, c, out) => { const n = cross(sub(b, a), sub(c, a)); if (len(n) < 1e-15) return; soup.push({ pts: dot(n, out) >= 0 ? [a, b, c] : [a, c, b], tag }); };
+      let S = null, ends = null; const NARC = Math.max(16, Math.ceil((SEGS || 96) / 4)), geo = [];
+      for (let k = 0; k < np; k++) {
+        const dcds = add(ed, mul(bis, slope(k) / sh)), nd = len(dcds), a = mul(dcds, 1 / nd), c0 = cen(k, kn[k]);
+        const ax = (X) => dot(sub(X, c0), a), radial = (X) => sub(sub(X, c0), mul(a, ax(X)));
+        const X1a = T1(k, kn[k]), X1b = T1(k, kn[k + 1]), X2a = T2(k, kn[k]), ua = ax(X1a), ub = ax(X1b), ra = radial(X1a), rb2 = radial(X1b);
+        const m = (len(rb2) - len(ra)) / (ub - ua), rho0 = len(ra) - m * ua, r1 = unit(ra), r2 = unit(radial(X2a)), Phi = Math.acos(Math.max(-1, Math.min(1, dot(r1, r2))));
+        const sg = dot(cross(r1, r2), a) >= 0 ? 1 : -1, a1 = cross(a, r1), Rph = (ph) => add(mul(r1, Math.cos(ph)), mul(a1, sg * Math.sin(ph)));
+        geo.push({ a, c0, ax, radial, m, rho0, r1, Phi, sg, a1, Rph, res: (X) => len(radial(X)) - (rho0 + m * ax(X)) });
+      }
+      // exact joint plane between pieces j-1 and j: it contains the whole conic where the two cones meet (they are tangent to one ball); found from three points of that conic
+      const kPl = [null];
+      for (let j = 1; j < np; j++) {
+        const g0 = geo[j - 1], g1 = geo[j], J0 = T1(j, kn[j]), J1 = T2(j, kn[j]), ap = knotPlane(j), R = g0.Rph(g0.Phi / 2);
+        const X = (u) => add(add(g0.c0, mul(g0.a, u)), mul(R, g0.rho0 + g0.m * u)), f = (u) => g1.res(X(u));
+        let u0 = -dot(sub(add(g0.c0, mul(R, g0.rho0)), ap.q), ap.n) / dot(add(g0.a, mul(R, g0.m)), ap.n), u1 = u0 + 1e-3 * rmax, f0 = f(u0), f1 = f(u1);
+        for (let it = 0; it < 60 && Math.abs(f1) > 1e-14 * rmax; it++) { const u2 = u1 - f1 * (u1 - u0) / (f1 - f0 || 1e-300); u0 = u1; f0 = f1; u1 = u2; f1 = f(u1); }
+        need(Math.abs(f1) < 1e-9 * rmax, 'the joint between the two rolled cones could not be located');
+        let n = unit(cross(sub(J1, J0), sub(X(u1), J0))); if (dot(n, dn) < 0) n = mul(n, -1); kPl.push({ q: J0, n });
+      }
+      for (let k = 0; k < np; k++) {
+        const { a, c0, ax, radial, m, rho0, r1, Phi, sg, a1, Rph } = geo[k];
+        const planeS = k === 0 ? { q: Pt(slo + 0.25 * mS), n: dn } : kPl[k], planeE = k === np - 1 ? { q: Pt(shi - 0.25 * mS), n: dn } : kPl[k + 1];
+        const onPlane = (ph, pl) => { const R = Rph(ph), u = -dot(sub(add(c0, mul(R, rho0)), pl.q), pl.n) / dot(add(a, mul(R, m)), pl.n); return add(add(c0, mul(a, u)), mul(R, rho0 + m * u)); };
+        const N = NARC;
+        const phs = [], Sk = [], Ek = [];
+        for (let i = 0; i <= N; i++) {
+          let ph; if (k === 0) ph = Phi * i / N; else { const w = radial(S[i]); ph = Math.max(0, Math.min(Phi, sg * Math.atan2(dot(w, a1), dot(w, r1)))); }
+          phs.push(ph); Sk.push(k === 0 ? onPlane(ph, planeS) : S[i]); Ek.push(onPlane(ph, planeE));
+        }
+        const frm = { o: c0, x: r1, y: a1, z: a }, cone = face(Math.abs(m) < 1e-9 ? new AK.Cylinder(frm, rho0) : new AK.Cone(frm, rho0, m));
+        for (let i = 0; i < N; i++) {
+          const mid = mul(add(add(Sk[i], Sk[i + 1]), add(Ek[i], Ek[i + 1])), 0.25), out = radial(mid);
+          tri(cone, Sk[i], Sk[i + 1], Ek[i + 1], out); tri(cone, Sk[i], Ek[i + 1], Ek[i], out);
+        }
+        // chord plane (normal towards the edge is inward; the body's outward normal points away from the edge)
+        const q0 = Sk[0], q1 = Sk[N], q2 = Ek[0]; let nc = unit(cross(sub(q1, q0), sub(q2, q0))); if (dot(nc, sub(Pt(0.5 * (kn[k] + kn[k + 1])), q0)) < 0) nc = mul(nc, -1);
+        const chord = face(mkPlane(q0, mul(nc, -1))); tri(chord, Sk[0], Sk[N], Ek[N], mul(nc, -1)); tri(chord, Sk[0], Ek[N], Ek[0], mul(nc, -1));
+        if (k === 0) { const f = face(mkPlane(Sk[0], mul(dn, -1))); for (let i = 1; i < N; i++) tri(f, Sk[0], Sk[i], Sk[i + 1], mul(dn, -1)); }
+        if (k === np - 1) { const f = face(mkPlane(Ek[0], dn)); for (let i = 1; i < N; i++) tri(f, Ek[0], Ek[i], Ek[i + 1], dn); }
+        S = Ek; ends = Ek;
+      }
+      void ends; return new AK._t.Node('prim', { prim: { body: new AK.Body(faces), inside: () => { throw new Error('no point test for the rolling body'); }, tess: () => soup } });
+    };
     const caps = [];
-    for (let k = 0; k < np; k++) {
+    for (let k = 0; k < (np > 1 ? 0 : np); k++) {
       const sa = k === 0 ? slo : kn[k], sb = k === np - 1 ? shi : kn[k + 1], rho = slope(k);
       let body;
       if (Math.abs(rho) * L < 1e-9 * rmax) {
@@ -4248,20 +4297,25 @@ G.AakarKernel = AK;
       if (k > 0) { const kp = knotPlane(k); cap = K.common(cap, HS(h, kp.q, kp.n, +1)); } if (k < np - 1) { const kp = knotPlane(k + 1); cap = K.common(cap, HS(h, kp.q, kp.n, -1)); }
       caps.push(cap);
     }
-    let seg = caps[0]; for (let k = 1; k < caps.length; k++) seg = K.fuse(seg, caps[k]);
+    let seg = np > 1 ? rollingSolid() : caps[0];
+    // both tangent lines of the rolling ball must lie on the two faces themselves (not past their borders)
+    { const dl = 2e-3 * dg; for (const s of [0.03, 0.5, 0.97]) {
+      const k = np > 1 && s > kn[1] ? 1 : 0, ins = (p, n) => { try { return K.contains(h, add(p, mul(n, -dl))) && !K.contains(h, add(p, mul(n, dl))); } catch (e) { return true; } };
+      need(ins(T1(k, s), nA) && ins(T2(k, s), nB), 'the round changes more than the edge (a tangent line would leave its face)');
+    } }
     const F0 = K.faceLoops(h).length; let node, Tri0u = Tri0;
     if (clip) { const ce = (opts.clipEps === undefined ? 1e-4 : opts.clipEps) * dg, slab = (x) => K.common(K.common(x, HS(h, sub(P0, mul(dn, ce)), dn, +1)), HS(h, add(P1, mul(dn, ce)), dn, -1)); Tri0u = slab(Tri0); seg = slab(seg); }   // edge ends at a slanted/other face: the round stops at the edge's own end planes
     if (!concave) node = K.fuse(K.cut(h, Tri0u), K.common(seg, h)); else node = K.cut(K.fuse(h, endHS(Tri0u)), seg);
     node = healSlivers(node); const v0 = K.volume(h), v1 = K.volume(node); need(concave ? v1 > v0 : v1 < v0, 'the rounding changed nothing'); need(K.validate(node).ok, 'the rounded body failed validation');
     const F1 = K.faceLoops(node); {
       let okTopo = F1.length === F0 + np;
-      if (!okTopo && clip && F1.length <= F0 + np + 2) {   // end walls are legitimate where the edge stops at a slanted face: then trust the volume instead of the face count
+      if (!okTopo && ((clip && F1.length <= F0 + np + 2) || (np > 1 && F1.length >= F0 + 1 && F1.length < F0 + np))) {   // end walls (slanted end) or two pieces that are one and the same cone: trust the volume instead of the face count
         let est = 0; for (let k = 0; k < np; k++) est += (rad[k] * rad[k] + rad[k] * rad[k + 1] + rad[k + 1] * rad[k + 1]) / 3 * (kn[k + 1] - kn[k]);
         est *= L * (1 / Math.tan(gam / 2) - (Math.PI - gam) / 2); okTopo = Math.abs(Math.abs(v1 - v0) - est) <= 0.02 * est;
       }
       need(okTopo, 'the round changes more than the edge (the edge ends inside another face, or the radius is too large for the faces)');
     }
-    const rk = F1.filter((f) => f.kind === 'cone' || f.kind === 'cylinder').length; need(rk >= np, 'the rolled surface was not created');
+    const rk = F1.filter((f) => f.kind === 'cone' || f.kind === 'cylinder').length; need(rk >= 1, 'the rolled surface was not created');
     node.__vfillet = { exact: true, approx: false, pieces: np, concave, surface: Math.abs(slope(0)) * L < 1e-9 * rmax ? 'cylinder' : 'cone' };
     return node;
   };
@@ -4269,9 +4323,15 @@ G.AakarKernel = AK;
    *  if that (or anything else) fails, the faceted construction is used and the node says so (__vfillet.approx = true, with the reason). */
   K.filletVariable = (h, spec, r0, r1, opts) => {
     let e0 = null;
-    for (const [sg, cl] of [[160, false], [144, false], [176, false], [128, false], [112, false], [0, false], [160, true], [144, true], [176, true], [128, true]]) { try { return filletVariableExact(h, spec, r0, r1, opts, sg, cl); } catch (e) { if (!e0) e0 = e; if (/parallel|positive|needs \{|too sharp|too flat|kernel features|changes too fast|reaches zero|not a plain edge|convex/i.test(String(e.message))) break; } }
-    { const e = e0;
-      if (opts && opts.exactOnly) throw e;
+    for (const [sg, cl] of ((opts && opts.segsList) || [160, 144, 176, 128, 112, 0, 200, 96, 240, 80]).map((x) => [x, false]).concat([[160, true], [144, true], [176, true], [128, true]])) { try { return filletVariableExact(h, spec, r0, r1, opts, sg, cl); } catch (e) { if (!e0) e0 = e; if (/parallel|positive|needs \{|too sharp|too flat|kernel features|changes too fast|reaches zero|not a plain edge|convex/i.test(String(e.message))) break; } }
+    { let e = e0;
+      if (/changes more than the edge/.test(String(e.message))) {   // report the largest round that does fit (same shape, radii scaled), found by bisection
+        const tryScale = (f) => { try { filletVariableExact(h, spec, r0 * f, r1 * f, Object.assign({}, opts, opts && opts.rm ? { rm: opts.rm * f } : {}), 160, false); return true; } catch (x) { return false; } };
+        let lo = 0, hi = 1; if (tryScale(0.02)) { lo = 0.02; for (let it = 0; it < 7; it++) { const mid = (lo + hi) / 2; if (tryScale(mid)) lo = mid; else hi = mid; } }
+        const rmx = Math.max(r0, r1, opts && opts.rm || 0);
+        e = new Error('the radius is too large for the faces here' + (lo > 0 ? '; the largest round of this shape that fits has its biggest radius at about ' + (rmx * lo * 0.98).toPrecision(3) : '') + ' (or the edge ends inside another face)'); e.maxRadius = lo > 0 ? rmx * lo * 0.98 : 0;
+      }
+      if ((opts && opts.exactOnly) || e.maxRadius !== undefined) throw e;   // a round that does not fit is refused outright (the faceted fallback would not fit either)
       let n; try { n = K.filletVariableFaceted(h, spec, r0, r1, opts); } catch (e2) { throw e; }
       n.__vfillet = Object.assign({}, n.__vfillet, { exact: false, approx: true, reason: String(e.message || e) }); return n;
     }
