@@ -4,7 +4,7 @@ let pass = 0, fail = 0; const T = (n, ok, d) => { ok ? pass++ : fail++; console.
 const near = (a, b, t) => Math.abs(a - b) <= Math.abs(b) * (t || 1e-6) + 1e-9;
 const vol = (b) => K.volume ? K.volume(b) : AK.massProps(b.body || b).volume;
 const tryT = (n, f) => { try { f(); } catch (e) { T(n + ' (threw)', false, e.message); } };
-T('version >= 1.3.0', /^1\.(3|[4-9])|^[2-9]/.test(AK.version), AK.version);
+T('version >= 1.3.0', /^1\.(3|[4-9]|\d\d)|^[2-9]/.test(AK.version), AK.version);
 T('feature list', ['round-rim-torus', 'mirror', 'polyhedron', 'boolean-retry'].every((f) => (K.features || []).includes(f)), (K.features || []).join(','));
 tryT('torus', () => { const m = AK.massProps(AK.prim.torus(20, 5).body); T('torus volume', near(m.volume, 2 * Math.PI * Math.PI * 20 * 25), m.volume); T('torus area', near(m.area, 4 * Math.PI * Math.PI * 100)); });
 tryT('mirror', () => { const b = K.translate(K.box(10, 20, 30), [5, 0, 0]); const m = K.transform(b, [-1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 0, 0]); T('mirror volume', near(vol(m), 6000)); const mp = K.massProps(m); T('mirror centroid x', mp.centroid[0] < -9.9 && mp.centroid[0] > -10.1, String(mp.centroid[0])); T('mirror valid', K.validate(m).ok !== false); });
