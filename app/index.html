@@ -13175,7 +13175,7 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
     if (!make) return toast('This feature has no editable parameters', true);
     const ui = make(f, featureIndexState(i));
     const v = await dialog('Edit ' + f.name, ui.fields, {
-      preview: (vals) => { try { window.__aakarPrev = { type: f.type, params: ui.apply(vals) }; st.previewState = F.preview(st.doc, i, ui.apply(vals)); redraw(); return ''; } catch (e) { st.previewState = null; redraw(); return e.message; } },
+      preview: (vals) => { try { window.__aakarPrev = { type: f.type, id: f.id, params: ui.apply(vals) }; st.previewState = F.preview(st.doc, i, ui.apply(vals)); redraw(); return ''; } catch (e) { st.previewState = null; redraw(); return e.message; } },
       onClose: clearPreview, note: ui.note, onOpen: ui.onOpen
     });
     if (!v) return;
@@ -14024,7 +14024,7 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
     return best;
   }
   function pickAt(x, y) {
-    const M = R.matrices(), ray = R.ray(x, y, M), fh = pickFace(ray), f = st.filter;
+    const M = R.matrices(), ray = R.ray(x, y, M), fh = pickFace(ray), f = st.filter === 'auto' && st.cycle ? st.cycle : st.filter;
     const ih = hooks.pickItem ? hooks.pickItem(x, y, ray, M) : null;
     { const PX = window.PRISM; const sh = (f === 'edge' || f === 'auto') && PX && PX.pickSrfEdge && !document.body.classList.contains('rg-picking') && !document.querySelector('.pickbar,.ik-pick') ? PX.pickSrfEdge(x, y, M) : null; if (sh && !pickEdge(x, y, fh, M, f === 'auto' ? 5 : 10) && !(ih && ih.kind === 'item' && (st.items.find((i) => i.key === ih.key) || {}).kind === 'curve')) return sh; }   /* 8.93: edge of a NURBS surface */
     if (ih && (!fh || ih.t < fh.t)) return ih;
@@ -14420,7 +14420,8 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
   function setLabels(L) { [0, 1, 2].forEach(i => { $('#lt' + i).textContent = 'Move ' + L[i]; $('#lr' + i).textContent = 'Rotate ' + L[i] + '°'; }); }
   document.querySelectorAll('.tab').forEach(t => t.onclick = () => { document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t)); document.querySelectorAll('.tabbody').forEach(x => x.classList.toggle('hidden', x.id !== 'tab-' + t.dataset.tab)); });
   function segSet(id, val) { document.querySelectorAll(id + ' button').forEach(b => b.classList.toggle('on', (b.dataset.f || b.dataset.v) === val)); }
-  document.querySelectorAll('#segFilter button').forEach(b => b.onclick = () => setFilter(b.dataset.f));
+  let oneShot = false;
+  document.querySelectorAll('#segFilter button').forEach(b => b.onclick = (ev) => { setFilter(b.dataset.f); st.cycle = null; oneShot = !!(ev && ev.isTrusted) && b.dataset.f !== 'auto'; if (oneShot) status(b.textContent + ' mode for one pick — then back to Auto (Shift-click or Multi-select keeps it)'); });
   // Auto-pick hint: a small tag beside the cursor says what a click would select (Vertex / Edge / Face), so there is no need to switch the filter by hand. Double-click a face = its body.
   (function () {
     const cv = document.getElementById('cv'), vp = document.getElementById('viewport'); if (!cv || !vp) return;
@@ -14433,10 +14434,11 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
         pend = 0; if (!xy) return;
         if (st.filter !== 'auto' || st.sketching || document.body.classList.contains('overlay')) return hide();
         let h = null; try { h = pickAt(xy[0], xy[1]); } catch (e0) { h = null; }
-        const k = h && (h.kind === 'vertex' ? 'Vertex' : h.kind === 'edge' ? 'Edge' : h.kind === 'face' ? 'Face  ·  double-click: body' : ''); if (!k) return hide();
-        if (k !== last) { tag.textContent = k; last = k; } tag.style.left = Math.round(xy[2]) + 'px'; tag.style.top = Math.round(xy[3]) + 'px'; if (tag.style.display === 'none') tag.style.display = 'block';
+        const k = h && (h.kind === 'vertex' ? 'Vertex' : h.kind === 'edge' ? 'Edge' : h.kind === 'face' ? 'Face  ·  double-click: body' : h.kind === 'body' ? 'Body' : '') ; if (!k) return hide(); const kk = k + (st.cycle ? '  ·  Tab: next' : '  ·  Tab: change');
+        if (kk !== last) { tag.textContent = kk; last = kk; } tag.style.left = Math.round(xy[2]) + 'px'; tag.style.top = Math.round(xy[3]) + 'px'; if (tag.style.display === 'none') tag.style.display = 'block';
       });
     });
+    window.__pickTagRefresh = () => { if (xy) { last = ''; pend = 0; cv.dispatchEvent(new PointerEvent('pointermove', { clientX: xy[0] + cv.getBoundingClientRect().left, clientY: xy[1] + cv.getBoundingClientRect().top, buttons: 0 })); } };
     cv.addEventListener('pointerleave', hide); cv.addEventListener('pointerdown', hide);
   })();
   document.querySelectorAll('#segFrame button').forEach(b => b.onclick = () => { st.frame = b.dataset.v; segSet('#segFrame', st.frame); refreshPanels(); redraw(); });
@@ -14476,9 +14478,13 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
   function toggleOrtho() { R.cam.ortho = !R.cam.ortho; $('#btnOrtho').textContent = R.cam.ortho ? 'Ortho' : 'Persp'; redraw(); }
 
   // ---------------------------------------------------------------- input
-  const cv = $('#cv');
+  const cv = $('#cv'); let cvHover = false; cv.addEventListener('pointerenter', () => { cvHover = true; }); cv.addEventListener('pointerleave', () => { cvHover = false; });
   cv.addEventListener('contextmenu', e => e.preventDefault());
   const local = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  window.AAKAR_SELX = {                                   // used by the right-click menu: select the whole body / all edges of a face
+    body: (b) => { st.sel = bodySel(b, false); st.itemSel = null; refreshPanels(); redraw(); },
+    edgesOfFace: (b, fi) => { const s0 = solidOf(b); st.sel = null; (info(s0).ledges || []).forEach((le) => { if (le.faces && le.faces.indexOf(fi) >= 0) st.sel = edgeSel(b, le, true); }); st.itemSel = null; refreshPanels(); redraw(); return st.sel ? st.sel.edges.length : 0; }
+  };
   let lastClick = 0;
   cv.addEventListener('pointerdown', (e) => {
     cv.setPointerCapture(e.pointerId);
@@ -14526,7 +14532,10 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
     if (hooks.pointerUp && hooks.pointerUp(x, y, e)) return;
     if (st.drag) { try { window.AAKAR_W1 && window.AAKAR_W1.snapClear && window.AAKAR_W1.snapClear(); } catch (eC) { /* ignore */ } endHandleDrag(); return; }
     const n = st.nav; st.nav = null;
-    if (n && n.click && !n.moved && e.button === 0) { const now = performance.now(), dbl = now - lastClick < 320; lastClick = now; onClick(x, y, n.shift, n.alt, dbl); }
+    if (n && n.click && !n.moved && e.button === 0) { const now = performance.now(), dbl = now - lastClick < 320; lastClick = now; onClick(x, y, n.shift, n.alt, dbl);
+      st.cycle = null;
+      if (oneShot && !n.shift) { let multi = false; try { multi = $('#chkMulti').checked; } catch (e0) { /* ignore */ } if (!multi && st.sel) { oneShot = false; setFilter('auto'); status('Back to Auto'); } }
+    }
   };
   cv.addEventListener('pointerup', endPointer);
   cv.addEventListener('pointercancel', endPointer);
@@ -14564,7 +14573,8 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
     else if (mod && k === 'y') { e.preventDefault(); redo(); }
     else if (mod && k === 'd') { e.preventDefault(); duplicate(); }
     else if (mod && k === 's') { e.preventDefault(); saveDoc(); }
-    else if (k === 'escape') { st.sel = null; st.itemSel = null; st.selFeature = null; hooks.clearSel.forEach(f => f()); refreshPanels(); redraw(); }
+    else if (k === 'tab' && !mod && cvHover && st.filter === 'auto') { e.preventDefault(); const L = ['face', 'body', 'edge', 'vertex', null], i = L.indexOf(st.cycle || null); st.cycle = L[(i + 1) % L.length]; try { window.__pickTagRefresh && window.__pickTagRefresh(); } catch (e0) { /* ignore */ } redraw(); }
+    else if (k === 'escape') { st.cycle = null; st.sel = null; st.itemSel = null; st.selFeature = null; hooks.clearSel.forEach(f => f()); refreshPanels(); redraw(); }
     else if (k === 'delete' || k === 'backspace') deleteSel();
     else if ('12345'.includes(k) && !mod) setFilter(['auto', 'face', 'edge', 'vertex', 'body'][+k - 1]);
     else if (k === 'l') { st.frame = st.frame === 'local' ? 'world' : 'local'; segSet('#segFrame', st.frame); refreshPanels(); redraw(); }
@@ -24031,7 +24041,9 @@ precision mediump float; void main(){}`;
   // helix guide overlay
   AD.painters.push((M, h) => {
     const L = [], n = st.doc ? F.activeCount(st.doc) : 0;
-    for (let i = 0; i < n; i++) { const f = st.doc.features[i]; if (f.type !== 'ptHelix' || f.suppressed || (f._status && f._status.level === 'error')) continue; const pts = helixPts(f.params, 20); for (let k = 0; k + 1 < pts.length; k++) { h.pushL(L, pts[k], [1, 0.62, 0.2], 1); h.pushL(L, pts[k + 1], [1, 0.62, 0.2], 1); } }
+    const pv = window.__aakarPrev && window.__aakarPrev.type === 'ptHelix' ? window.__aakarPrev : null;     // while the dialog is open the helix follows the typed numbers live
+    for (let i = 0; i < n; i++) { const f = st.doc.features[i]; if (f.type !== 'ptHelix' || f.suppressed || (f._status && f._status.level === 'error') || (pv && pv.id === f.id)) continue; const pts = helixPts(f.params, 20); for (let k = 0; k + 1 < pts.length; k++) { h.pushL(L, pts[k], [1, 0.62, 0.2], 1); h.pushL(L, pts[k + 1], [1, 0.62, 0.2], 1); } }
+    if (pv) { try { const q = pv.params, pts = helixPts(q, 20); if (num(q.R, 0) > 0 && pts.length > 1) for (let k = 0; k + 1 < pts.length; k++) { h.pushL(L, pts[k], [1, 0.62, 0.2], 1); h.pushL(L, pts[k + 1], [1, 0.62, 0.2], 1); } } catch (e0) { /* incomplete numbers while typing */ } }
     if (L.length) P.R.lines(new Float32Array(L), { overlay: true });
   });
 
@@ -24046,7 +24058,7 @@ precision mediump float; void main(){}`;
     const hwO = wBase / 2 + ov * TAN30, hwR = wRoot / 2, rIn = out ? rBase - ov : rBase + ov, rRoot = out ? rBase + depth : rBase - depth;
     const prof = [[rIn, -hwO], [rRoot, -hwR], [rRoot, hwR], [rIn, hwO]], total = len + 2 * pitch, turns = total / pitch, perTurn = Math.max(12, o.perTurn || 16), N = Math.ceil(turns * perTurn), secs = [], zs = z0 - pitch;
     for (let i = 0; i <= N; i++) { const t = i / N, phi = TAU * turns * t, ang = hand * phi, rr = v3.add(v3.scale(e1, Math.cos(ang)), v3.scale(e2, Math.sin(ang))), zc = v3.add(C, v3.scale(a, zs + pitch * turns * t)); secs.push(prof.map(([r, z]) => v3.add(v3.add(zc, v3.scale(rr, r)), v3.scale(a, z)))); }
-    const tool = AD.loftSolid(secs, null), big = rBase * 3 + 4 * pitch, plane = (d, side) => AD.halfSpace(a, v3.dot(a, C) + d, side, big, C);
+    const tool = AD.loftSolid(secs, null), big = rBase * 3 + 4 * pitch + len, plane = (d, side) => AD.halfSpace(a, v3.dot(a, C) + d, side, big, C);   // the clipping blocks must be thicker than the thread itself, or a long thread is cut short (plain ends)
     return AD.inter(AD.inter([tool], [plane(z0, 1)]), [plane(z0 + len, -1)]);
   }
   function cylInfo(b, fi) {
@@ -40453,6 +40465,7 @@ body.sk-simplelight{--bg:var(--s-input);--panel:var(--s-panel);--panel2:var(--s-
 body.sk-simplelight #top{background:var(--s-chrome)!important;border-bottom:1px solid var(--s-border)!important}
 body.sk-simplelight .row1{background:var(--s-chrome)!important;border-bottom:1px solid var(--s-border)!important;height:40px!important}
 body.sk-simplelight #ribbon,body.sk-simplelight #wsSubTop,body.sk-simplelight #wsDrop{display:none!important}
+body.sk-simplelight .vb button.on{background:rgba(255,138,61,.16)!important;color:#c2570f!important;border-color:#e0782a!important}body.sk-simplelight .vb button{box-shadow:none!important}body.sk-simplelight .act button{box-shadow:none!important}
 body.sk-simplelight #wsPills{display:flex!important;gap:0;background:none;border:0;border-radius:0;padding:0;margin:0 0 0 14px;align-self:stretch;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
 body.sk-simplelight #wsPills button{background:none!important;border:0;border-bottom:3px solid transparent;border-radius:0;padding:0 13px;color:var(--s-text3);font-size:11.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;box-shadow:none!important}
 body.sk-simplelight #wsPills button i{display:none}
@@ -55647,6 +55660,7 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
     const b = hit.body, s = b.solid, fi = hit.fi, flat = RX.isFlat(s, fi), fp = fptOf(hit), reg = RX.faceRegion(s, fi);
     RG.ctxHL = { tris: RX.trisOfFaces(s, reg), lines: reg.reduce((L, i) => L.concat(s.F[i].loops.map((lp) => lp.map((vi) => s.V[vi]).concat([s.V[lp[0]]]))), []), pt: hit.p }; P.redraw();
     const items = [{ h: 'Face · ' + b.name + (flat ? '' : ' (curved)') },
+      { icon: '▣', label: 'Select ▸', sub: [{ h: 'Select' }, { icon: '▭', label: 'This face', fn: () => selectFace(b, fi) }, { icon: '◼', label: 'The whole body', fn: () => window.AAKAR_SELX && window.AAKAR_SELX.body(b) }, { icon: '⬚', label: 'All edges of this face', fn: () => { const n = window.AAKAR_SELX ? window.AAKAR_SELX.edgesOfFace(b, fi) : 0; if (!n) toast('No edges found for this face'); } }] },
       { icon: '✎', label: flat ? 'Sketch on face' : 'Sketch on this curved face', k: flat ? 'S' : 'tangent plane', sub: flat ? undefined : [{ h: 'A sketch lies on a flat plane' }, { icon: '◠', label: 'Sketch on a plane touching the face here', fn: () => { try { commit('refPlane', { mode: 'faceAt', how: 'tangent', s: { surf: fp.surf, at: fp.at }, dist: 0, flip: false, alignU: true }); const nf = st.doc.features[st.doc.features.length - 1]; setTimeout(() => P.openSketcher(null, { kind: 'ref', ref: nf.id, offset: 0 }), 60); } catch (e) { toast('Could not make the plane: ' + (e && e.message || e), true); } } }, { icon: '⌇', label: 'Wrap a sketch round it (flutes, text, grooves)…', fn: () => { try { selectFace(b, fi); setTimeout(() => AAKAR_UX.runTool('pxwrap'), 60); } catch (e) { toast('Use Wrap from the Change a solid menu', true); } } }, { icon: '⇩', label: 'Project sketch lines & cut a groove…', fn: () => { try { selectFace(b, fi); setTimeout(() => AAKAR_UX.runTool('pxprojcut'), 60); } catch (e) { toast('Use Project & Cut from the Shape group in Part+', true); } } }], fn: flat ? () => sketchOnFace(b, fi) : undefined },
       { icon: '▱', label: 'New plane here', sub: () => (flat ? planeSubFlat(hit, fp) : planeSubCurved(hit, fp, 'face')) },
       { icon: '✛', label: 'New point here', fn: () => commit('refPoint', { mode: 'faceAt', s: { surf: fp.surf, at: fp.at }, dist: 0 }) },

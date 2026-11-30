@@ -1,0 +1,63 @@
+// End-to-end regression tests of the Aakar app in a real browser.   npm i playwright && npx playwright install chromium && node tests/e2e/app.e2e.js
+// AAKAR_HTML=/path/to/index.html overrides the default ../../app/index.html
+const path = require('path'); const { chromium } = require('playwright'); const { boot } = require('./lib.js');
+const FILE = process.env.AAKAR_HTML || path.join(__dirname, '..', '..', 'app', 'index.html');
+let pass = 0, fail = 0; const T = (n, ok, d) => { ok ? pass++ : fail++; console.log((ok ? 'ok   ' : 'FAIL ') + n + (d ? '  ' + d : '')); };
+const fresh = async () => { const r = await boot(chromium, FILE); await r.p.setViewportSize({ width: 1440, height: 900 }); await r.p.waitForTimeout(2500); return r; };
+(async () => {
+  // 1. nested rectangles: the ring is its own region and Pull gives exactly ring x depth
+  { const { b, p, errs } = await fresh();
+    await p.evaluate(() => { PRISM.st.doc.features.length = 0; PRISM.regenerate(); const K = CAD.sketch, d = K.newSketch(); let n = 0; const pt = (x, y) => { const id = 'p' + (n++); d.pts.push({ id, x, y }); return id; };
+      const rect = (x0, y0, x1, y1) => { const a = pt(x0, y0), b2 = pt(x1, y0), c = pt(x1, y1), e = pt(x0, y1); d.ents.push({ id: 'l' + n + 'a', type: 'line', p1: a, p2: b2 }, { id: 'l' + n + 'b', type: 'line', p1: b2, p2: c }, { id: 'l' + n + 'c', type: 'line', p1: c, p2: e }, { id: 'l' + n + 'd', type: 'line', p1: e, p2: a }); };
+      rect(-50, -25, 50, 25); rect(-40, -15, 40, 15); PRISM.commitFeature({ type: 'sketch', name: 'Base sketch', params: { plane: { kind: 'std', name: 'XY', offset: 0 }, data: d } }, true); PRISM.regenerate(); PRISM.st.sel = null; });
+    await p.waitForTimeout(600);
+    const grid = await p.evaluate(() => { const cv = document.querySelector('#cv'), r = cv.getBoundingClientRect(), o = {}; for (let y = 0; y < r.height; y += 8) for (let x = 0; x < r.width; x += 8) { const pc = AAKAR_FORM.pieceAt(x, y); if (pc) (o[pc.key] = o[pc.key] || []).push([x + r.left, y + r.top]); } return o; });
+    const ringK = Object.keys(grid).find((k) => k.includes('~r')); T('ring region is pickable', !!ringK && Object.keys(grid).length === 3, Object.keys(grid).join(','));
+    if (ringK) { const q = grid[ringK][grid[ringK].length >> 1]; await p.mouse.click(q[0], q[1]); await p.waitForTimeout(400); await p.evaluate(() => AAKAR_FORM.pullSmart()); await p.waitForTimeout(700); await p.keyboard.type('10'); await p.keyboard.press('Enter'); await p.waitForTimeout(1200);
+      const v = await p.evaluate(() => PRISM.st.bodies.map((x) => x.solid.volume())); T('Pull of the ring = 100x50 - 80x30 times 10', v.length === 1 && Math.abs(v[0] - 26000) < 1, JSON.stringify(v)); }
+    T('no page errors (ring)', errs.length === 0, errs.join('|')); await b.close(); }
+  // 2. selection helpers
+  { const { b, p, errs } = await fresh();
+    const grid = await p.evaluate(() => { const cv = document.querySelector('#cv'), r = cv.getBoundingClientRect(), o = {}; for (let y = 0; y < r.height; y += 6) for (let x = 0; x < r.width; x += 6) { const h = PRISM.pickAt(x, y); if (h) (o[h.kind] = o[h.kind] || []).push([x + r.left, y + r.top]); } return o; });
+    const mid = (k) => grid[k][grid[k].length >> 1], tag = () => p.evaluate(() => document.getElementById('pickTag').textContent + '|' + document.getElementById('pickTag').style.display), selT = () => p.evaluate(() => PRISM.st.sel && PRISM.st.sel.type);
+    for (const [k, w] of [['vertex', 'Vertex'], ['edge', 'Edge'], ['face', 'Face']]) { const q = mid(k); await p.mouse.move(q[0] - 3, q[1]); await p.mouse.move(q[0], q[1]); await p.waitForTimeout(250); const t = await tag(); T('pick tag shows ' + w, t.startsWith(w) && t.endsWith('block'), t); }
+    const f = mid('face'); await p.mouse.move(f[0], f[1]); await p.keyboard.press('Tab'); await p.waitForTimeout(150); await p.keyboard.press('Tab'); await p.waitForTimeout(250);
+    T('Tab cycles to Body', (await tag()).startsWith('Body'), await tag()); await p.mouse.click(f[0], f[1]); await p.waitForTimeout(300); T('click after Tab selects the body, cycle resets', (await selT()) === 'body' && (await p.evaluate(() => PRISM.st.cycle)) == null);
+    await p.keyboard.press('Escape'); const n = await p.evaluate(([x, y]) => { const r = document.querySelector('#cv').getBoundingClientRect(), h = PRISM.pickAt(x - r.left, y - r.top); return h && h.kind === 'face' ? AAKAR_SELX.edgesOfFace(h.body, h.fi) : -1; }, f); T('"all edges of this face" selects edges', n > 0 && (await selT()) === 'edge', String(n));
+    await p.keyboard.press('Escape'); await p.getByText('Select:').first().click(); await p.waitForTimeout(300); await p.click('#segFilter [data-f=edge]'); const e = mid('edge'); await p.mouse.click(e[0], e[1]); await p.waitForTimeout(300);
+    T('Edge mode is one-shot: back to Auto after a pick', (await p.evaluate(() => PRISM.st.filter)) === 'auto' && (await selT()) === 'edge');
+    T('no page errors (selection)', errs.length === 0, errs.join('|')); await b.close(); }
+  // 3. 3D name chips do not get rewritten while the mouse moves
+  { const { b, p, errs } = await fresh();
+    await p.evaluate(() => { PRISM.st.doc.features.length = 0; PRISM.regenerate(); const K = CAD.sketch, d = K.newSketch(); let n = 0; const pt = (x, y) => { const id = 'p' + (n++); d.pts.push({ id, x, y }); return id; }; const a = pt(-50, -25), b2 = pt(50, -25), c = pt(50, 25), e = pt(-50, 25);
+      d.ents.push({ id: 'la', type: 'line', p1: a, p2: b2 }, { id: 'lb', type: 'line', p1: b2, p2: c }, { id: 'lc', type: 'line', p1: c, p2: e }, { id: 'ld', type: 'line', p1: e, p2: a }); for (let i = 0; i < 4; i++) { const q = JSON.parse(JSON.stringify(d.ents[i])); q.id = 'dup' + i; q.constr = true; q.prj = true; d.ents.push(q); }
+      const f = PRISM.commitFeature({ type: 'sketch', name: 'Sketch', params: { plane: { kind: 'std', name: 'XY', offset: 0 }, data: d } }, true); PRISM.regenerate(); PRISM.st.selFeature = f.id; PRISM.redraw(); });
+    await p.waitForTimeout(800); await p.evaluate(() => { window.__sty = 0; new MutationObserver((r) => { r.forEach((x) => { if (x.attributeName === 'style') window.__sty++; }); }).observe(document.getElementById('aakLn'), { subtree: true, attributes: true }); });
+    for (let i = 0; i < 25; i++) { await p.mouse.move(500 + i * 12, 400 + (i % 5) * 9); await p.waitForTimeout(40); }
+    const sty = await p.evaluate(() => window.__sty); T('name chips are not restyled on mouse move', sty <= 2, String(sty)); await b.close(); }
+  // 4. version and converter defaults
+  { const { b, p, errs } = await fresh(); const txt = await p.evaluate(() => document.body.innerText); T('no 9.7.x version text on screen', !/9\.7\.\d+/.test(txt));
+    await p.getByText('Preferences', { exact: true }).first().click(); await p.waitForTimeout(600); await p.getByText('General', { exact: true }).first().click(); await p.waitForTimeout(300);
+    T('Preferences shows version 1.0.0', (await p.evaluate(() => document.querySelector('span#aakVer') && document.querySelector('span#aakVer').textContent)) === '1.0.0');
+    T('unit converter pop-up is off by default', (await p.evaluate(() => AakarCalc.enabled())) === false); await b.close(); }
+  // 5. save / load: a saved project reloads to the same model; an older file without newer fields still opens
+  { const { b, p, errs } = await fresh(); const r = await p.evaluate(() => { try { const F = CAD.feat, v0 = PRISM.st.bodies.map((x) => x.solid.volume());
+        const json = F.serialize ? F.serialize(PRISM.st.doc) : JSON.stringify(PRISM.st.doc), d1 = F.deserialize(json), v1 = F.regen(d1).bodies.size ? [...F.regen(d1).bodies.values()].map((x) => x.solid.volume()) : [];
+        const old = JSON.parse(typeof json === 'string' ? json : JSON.stringify(json)); delete old.meta; (old.features || []).forEach((f) => { delete f.suppressed; }); const d2 = F.deserialize(JSON.stringify(old)), v2 = [...F.regen(d2).bodies.values()].map((x) => x.solid.volume());
+        return { v0, v1, v2 }; } catch (e) { return { err: String(e.message || e) }; } });
+    const same = (a, c) => a && c && a.length === c.length && a.every((x, i) => Math.abs(x - c[i]) < 1e-6 * Math.max(1, x));
+    T('project round-trips (save then load = same volumes)', !r.err && same(r.v0, r.v1), JSON.stringify(r)); T('older file without meta / flags still opens', !r.err && same(r.v0, r.v2), r.err || ''); await b.close(); }
+  // 6. modelled thread: "full length" really runs from one end of the shaft to the other
+  { const { b, p, errs } = await fresh(); const r = await p.evaluate(async () => { PRISM.st.doc.features.length = 0; PRISM.regenerate(); PRISM.commitFeature({ type: 'primitive', name: 'Cyl', params: { kind: 'cyl', x: 0, y: 0, z: 0, r: 5, h: 60 } }, true); PRISM.regenerate();
+      const bd = PRISM.st.bodies[0], s = bd.solid, fi = s.F.findIndex((f) => f.group), ref = CAD.feat.faceRef(s, fi);
+      PRISM.commitFeature({ type: 'ptThread', name: 'Thread', params: { body: bd.key, ref, size: 'M10', mode: 'modeled', len: 'full', from: 'max', hand: 'right' } }, true); PRISM.regenerate(); await new Promise((r) => setTimeout(r, 12000));
+      const zs = []; PRISM.st.bodies[0].solid.V.forEach((v) => { if (Math.hypot(v[0], v[1]) < 4.7) zs.push(v[2]); }); return [Math.min(...zs), Math.max(...zs)]; });
+    T('thread groove runs the full 0..60 mm of the shaft', r[0] <= 0.5 && r[1] >= 59.5, JSON.stringify(r)); await b.close(); }
+  // 7. helix dialog: the guide helix follows the typed numbers live
+  { const { b, p, errs } = await fresh(); await p.setViewportSize({ width: 1000, height: 700 }); await p.waitForTimeout(500); await p.evaluate(() => { PRISM.st.doc.features.length = 0; PRISM.regenerate(); });
+    const orange = async () => { const buf = await p.screenshot({ clip: { x: 300, y: 150, width: 600, height: 500 } }); require('fs').writeFileSync(path.join(require('os').tmpdir(), 'hx.png'), buf); return +require('child_process').execSync('python3 -c "from PIL import Image;im=Image.open(r\'' + path.join(require('os').tmpdir(), 'hx.png') + '\').convert(\'RGB\');print(sum(1 for r,g,bb in im.getdata() if r>230 and 130<g<190 and bb<90))" 2>/dev/null').toString().trim(); };
+    const a0 = await orange(); await p.evaluate(() => { window.__aakarPrev = { type: 'ptHelix', id: 'tmp', params: { axis: '+z', px: 0, py: 0, pz: 0, R: 12, pitch: 4, turns: 10, taper: 0, hand: 'right', phi0: 0 } }; PRISM.redraw(); }); await p.waitForTimeout(500); const a1 = await orange();
+    await p.evaluate(() => { window.__aakarPrev.params.R = 24; window.__aakarPrev.params.turns = 20; PRISM.redraw(); }); await p.waitForTimeout(500); const a2 = await orange();
+    T('helix is drawn from the typed numbers and updates live', a1 > a0 + 200 && a2 > a1, [a0, a1, a2].join(' / ')); await b.close(); }
+  console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
+})().catch((e) => { console.log('FAIL harness', e.stack); process.exit(1); });
