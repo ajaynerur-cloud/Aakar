@@ -13480,7 +13480,8 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
     try {
       const stt0 = F.regen(st.doc), sid = stt0.sketches.size ? lastSketchId(stt0) : null, skx = sid && stt0.sketches.get(sid);
       if (skx && ((skx.data.shp && skx.data.shp.mode) || 'indep') === 'indep') {
-        const S = K.shapes(skx.data, 24); if (S.length >= 2 && S.some((s) => s.closed && !s.hidden)) { const r = await extrudeShapes(sid, S, skx); if (r !== 'one') return r; }
+        const S = K.shapes(skx.data, 24); let nested = false; try { nested = K.regions(skx.data, 32).some((r) => r.holes && r.holes.length); } catch (eN) { nested = false; }
+        if (!nested && S.length >= 2 && S.some((s) => s.closed && !s.hidden)) { const r = await extrudeShapes(sid, S, skx); if (r !== 'one') return r; }
       }
     } catch (eIn) { toast(eIn.message || String(eIn), true); return null; }
     return extrudeCmd0();
@@ -50272,10 +50273,13 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
       });
       regs.forEach((r) => { const o = r.outerEnts || []; if (!o.length) return; const c = entComp.get(o[0]); if (c && o.every((i) => entComp.get(i) === c)) c.areas.push({ poly: r.outer, a: Math.abs(r.area || polyArea(r.outer)) }); });
       regs.forEach((r) => { (r.holeEnts || []).forEach((h, hi) => { const c = h.length && entComp.get(h[0]); if (c && !c.areas.length && h.every((i) => entComp.get(i) === c) && r.holes && r.holes[hi]) c.areas.push({ poly: r.holes[hi], a: polyArea(r.holes[hi]) }); }); });
+      regs.forEach((r, ri) => { if (!(r.holes && r.holes.length)) return; const o = r.outerEnts || []; if (!o.length) return; const c = entComp.get(o[0]); if (c && o.every((i) => entComp.get(i) === c)) { (c.rings = c.rings || []).push({ idx: ri, outer: r.outer, holes: r.holes, a: Math.max(1e-9, Math.abs(r.area || polyArea(r.outer)) - r.holes.reduce((q, h) => q + polyArea(h), 0)) }); } });
       list.forEach((pc) => { pc.closed = pc.areas.length > 0; skPieces.push(pc); });
     });
     return skPieces;
   }
+  /** the ring between a shape and the shapes inside it, as a pickable piece (shares the outer shape's curves; Pull uses its region) */
+  const ringPiece = (pc, rg) => Object.assign({}, pc, { ring: rg.idx, areas: [{ poly: rg.outer, a: rg.a }], holePolys: rg.holes, key: pc.key + '~r' + rg.idx, closed: true, parentPc: pc });
   const pieceHidden = (p) => { try { return ((st.doc.meta || {}).vis || {})[p.sid] === false || (window.AAKAR_SK3D && window.AAKAR_SK3D.sketches === false); } catch (e) { return false; } };
   const getPieces = () => (skDirty2 ? buildPieces() : skPieces).filter((p) => !pieceHidden(p));
   /** one single curve of a connected shape, as a piece of its own (Ctrl+click) */
@@ -50284,12 +50288,13 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
     let mn = [Infinity, Infinity], mx = [-Infinity, -Infinity]; ep.poly.forEach((p) => { mn = [Math.min(mn[0], p[0]), Math.min(mn[1], p[1])]; mx = [Math.max(mx[0], p[0]), Math.max(mx[1], p[1])]; });
     return { sid: pc.sid, name: pc.name, pl: pc.pl, ents: [entId], set: new Set([entId]), polys: [ep.poly], entPolys: [ep], areas: ep.round ? [{ poly: ep.poly, a: polyArea(ep.poly) }] : [], closed: !!ep.round, c2: [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2], size: [mx[0] - mn[0], mx[1] - mn[1]], key: pc.sid + '|' + entId + '#e', only: true, parent: pc };
   }
-  const findPiece = (sid, ent, only) => { const c = getPieces().find((p) => p.sid === sid && p.set.has(ent)) || null; return c && only ? entityPiece(c, ent) : c; };
-  const selPieces = () => SK.sel.map((s) => findPiece(s.sid, s.ent, s.only)).filter(Boolean);
+  const findPiece = (sid, ent, only, ring) => { const c = getPieces().find((p) => p.sid === sid && p.set.has(ent)) || null; if (c && ring != null) { const rg = (c.rings || []).find((q) => q.idx === ring); if (rg) return ringPiece(c, rg); } return c && only ? entityPiece(c, ent) : c; };
+  const selPieces = () => SK.sel.map((s) => findPiece(s.sid, s.ent, s.only, s.ring)).filter(Boolean);
   const sketchTotal = (sid) => { const f = featOf(sid); return f ? f.params.data.ents.filter((e) => !e.ref).length : 0; };
   const compCount = (sid) => getPieces().filter((p) => p.sid === sid).length;
   function pieceByKey(k) {
-    if (!k) return null; const i = k.indexOf('#e'); if (i < 0) return getPieces().find((p) => p.key === k) || null;
+    if (!k) return null; const ri = k.indexOf('~r'); if (ri > 0) { const pc0 = getPieces().find((p) => p.key === k.slice(0, ri)), rg = pc0 && (pc0.rings || []).find((q) => String(q.idx) === k.slice(ri + 2)); return rg ? ringPiece(pc0, rg) : pc0 || null; }
+    const i = k.indexOf('#e'); if (i < 0) return getPieces().find((p) => p.key === k) || null;
     const [sid, ent] = k.slice(0, i).split('|'), c = getPieces().find((p) => p.sid === sid && p.set.has(ent)); return c ? entityPiece(c, ent) : null;
   }
   const pivotOf = (pcs) => { const ps = pcs.map((p) => pw(p, p.c2)); return ps.reduce((a, p) => v3.add(a, p), [0, 0, 0]).map((x) => x / ps.length); };
@@ -50305,7 +50310,7 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
       if (fh && fh.t < t - (0.003 * t + 0.01)) return;
       let ed = Infinity, edEnt = null; pc.entPolys.forEach((ep) => { let a = null; for (let i = 0; i < ep.poly.length; i++) { const b = px2(pw(pc, ep.poly[i]), M); if (a && b) { const d = P.distSeg2([x, y], a, b).d; if (d < ed) { ed = d; edEnt = ep.id; } } a = b; } });
       if (ed <= 7 && (!bestE || ed < bestE.d)) bestE = { pc, d: ed, ent: edEnt };
-      if (!entMode && pc.areas.length) { const hp = v3.madd(ray.o, ray.d, t), rel = v3.sub(hp, pc.pl.o), q = [v3.dot(rel, pc.pl.u), v3.dot(rel, pc.pl.v)]; pc.areas.forEach((ar) => { if (pip(ar.poly, q) && (!bestA || ar.a < bestA.a)) bestA = { pc, a: ar.a }; }); }
+      if (!entMode && pc.areas.length) { const hp = v3.madd(ray.o, ray.d, t), rel = v3.sub(hp, pc.pl.o), q = [v3.dot(rel, pc.pl.u), v3.dot(rel, pc.pl.v)]; pc.areas.forEach((ar) => { if (pip(ar.poly, q) && (!bestA || ar.a < bestA.a)) bestA = { pc, a: ar.a }; }); (pc.rings || []).forEach((rg) => { if (pip(rg.outer, q) && !rg.holes.some((h) => pip(h, q)) && (!bestA || rg.a < bestA.a)) bestA = { pc: ringPiece(pc, rg), a: rg.a }; }); }
     });
     if (entMode) return bestE ? entityPiece(bestE.pc, bestE.ent) : null;
     return bestE ? bestE.pc : bestA ? bestA.pc : null;
@@ -50369,6 +50374,7 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
   // ---------------- actions
   function startPiecePull(pc) {
     if (!pc.closed) return toast('This is an open curve — only closed shapes can be pulled into a solid.', true);
+    if (pc.ring != null) { const sk0 = st.state.sketches.get(pc.sid); if (sk0) { const c2 = polyCentroid(pc.areas[0].poly); return startSketchPull({ sid: pc.sid, i: pc.ring, pl: sk0.plane, outer: pc.areas[0].poly, holes: pc.holePolys || [], c2, c3: F.to3(sk0.plane, c2) }); } }
     const selBefore = SK.sel.slice(), u0 = (st.undo || []).length; let sep = { whole: true, sid: pc.sid };
     if (sketchTotal(pc.sid) > pc.set.size) { P.pushUndo(); sep = separateRaw(pc, false); P.regenerate(); skDirty2 = true; }
     const sk = st.state.sketches.get(sep.sid); if (!sk) return;
@@ -50397,8 +50403,8 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
   }
   function skEdit() { const pc = selPieces()[0]; const f = pc && featOf(pc.sid); if (f) P.openSketcher(f); }
   function selectPieces(list, add) {
-    const kOf = (s) => s.sid + '|' + s.ent + (s.only ? '#e' : ''), keys = new Set(SK.sel.map(kOf)); let out = add ? SK.sel.slice() : [];
-    list.forEach((pc) => { const it = { sid: pc.sid, ent: pc.ents[0], only: !!pc.only }, k = kOf(it); if (add && keys.has(k)) out = out.filter((q) => kOf(q) !== k); else out.push(it); });
+    const kOf = (s) => s.sid + '|' + s.ent + (s.only ? '#e' : '') + (s.ring != null ? '~r' + s.ring : ''), keys = new Set(SK.sel.map(kOf)); let out = add ? SK.sel.slice() : [];
+    list.forEach((pc) => { const it = { sid: pc.sid, ent: pc.ents[0], only: !!pc.only }; if (pc.ring != null) it.ring = pc.ring; const k = kOf(it); if (add && keys.has(k)) out = out.filter((q) => kOf(q) !== k); else out.push(it); });
     SK.sel = out; st.sel = null; st.itemSel = null; st.selFeature = null; try { P.refreshPanels(); } catch (e) { /* ignore */ } P.redraw();
     if (out.length) status(out.length > 1 ? out.length + ' shapes selected — drag an arrow to move them, Del deletes, Esc deselects' : 'Selected — drag an arrow (move), the dot (place it anywhere), the ring (rotate); Alt-drag copies; Place / Stamp put it where you click; Del deletes; Esc deselects. Ctrl+click picks a single curve.');
   }
@@ -50475,7 +50481,8 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
   const pathOf = (pts) => { let d = '', pen = false; pts.forEach((q) => { if (!q) { pen = false; return; } d += (pen ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1); pen = true; }); return d; };
   function renderHi(M, sel, hov) {
     let h = ''; const draw = (pc, cls) => {
-      pc.areas.slice(0, 1).forEach((ar) => { const pts = ar.poly.map((q) => px2(pw(pc, q), M)); if (pts.every(Boolean)) h += '<polygon class="skf ' + cls + '" points="' + pts.map((q) => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ') + '"/>'; });
+      if (pc.holePolys) { const rs = [pc.areas[0].poly].concat(pc.holePolys).map((pl) => pl.map((q) => px2(pw(pc, q), M))); if (rs.every((r) => r.every(Boolean))) h += '<path fill-rule="evenodd" class="skf ' + cls + '" d="' + rs.map((r) => 'M' + r.map((q) => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L') + 'Z').join('') + '"/>'; }
+      else pc.areas.slice(0, 1).forEach((ar) => { const pts = ar.poly.map((q) => px2(pw(pc, q), M)); if (pts.every(Boolean)) h += '<polygon class="skf ' + cls + '" points="' + pts.map((q) => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ') + '"/>'; });
       pc.polys.forEach((poly) => { h += '<path class="sks ' + cls + '" d="' + pathOf(poly.map((q) => px2(pw(pc, q), M))) + '"/>'; });
     };
     if (hov && !sel.includes(hov)) draw(hov, 'hov'); sel.forEach((pc) => draw(pc, 'sel')); hiG.innerHTML = h;
