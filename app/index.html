@@ -283,6 +283,20 @@ body.aaktouch #aakNavPill{display:flex}
 #aakNavPill button{min-height:44px;min-width:70px;border-radius:22px;border:0;background:transparent;color:var(--txt,inherit);font-size:14px;cursor:pointer}
 #aakNavPill button.on{background:#f08a24;color:#111}
 </style>
+<style id="aak-dlg-compact">
+/* feature dialogs: a narrow panel at the side (labels above the boxes), no dimming, so the model stays visible while you type */
+#modal{background:none!important;justify-content:flex-end!important}
+#modal .dlg{width:min(360px,30vw)!important;min-width:290px!important;max-width:360px!important;margin:64px 10px 0 0!important;max-height:calc(100vh - 110px)!important;padding:12px 14px!important;box-sizing:border-box}
+#modal .dlg #dlgForm{grid-template-columns:minmax(0,1fr)!important;gap:2px 0!important}
+#modal .dlg #dlgForm>label{margin-top:6px;font-size:11.5px;color:var(--mut)}
+#modal .dlg #dlgForm input:not([type=checkbox]):not([type=radio]),#modal .dlg #dlgForm select,#modal .dlg #dlgForm textarea{width:100%!important;box-sizing:border-box}
+#modal .dlg #dlgMsg{max-width:none}
+#modal .dlg .aak-hint{display:block;margin-top:1px;font-size:10.5px;line-height:1.35;color:var(--mut);font-weight:400;opacity:.85}
+#modal .dlg .aak-diag{border:1px solid var(--line);border-radius:8px;padding:4px 6px;margin-bottom:6px;background:rgba(255,255,255,.03)}
+body.aaktouch #modal .dlg{width:auto!important}
+#modal .dlg>.row.end{position:sticky;bottom:-12px;background:var(--panel);padding:8px 0 2px;margin-top:6px;border-top:1px solid var(--line)}
+#modal .dlg #dlgMsg{max-height:84px;overflow:auto}
+</style>
 </head>
 <body><div id="aakarSplash"><svg viewBox="0 0 256 256" aria-hidden="true"><defs><linearGradient id="aal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc48a"/><stop offset="1" stop-color="#ff9a4d"/></linearGradient><linearGradient id="aar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8a3d"/><stop offset="1" stop-color="#e2651a"/></linearGradient></defs><polygon points="112,28 146,28 88,228 30,228" fill="url(#aal)"/><polygon points="112,28 146,28 226,228 168,228" fill="url(#aar)"/><polygon points="112,28 146,28 128.8,88" fill="#b8500f"/><polygon points="110.6,150 146.2,150 156.2,186 100.2,186" fill="#fff1e3"/></svg><b>Aakar</b><small>FORM · SHAPE · CAD</small></div>
 <header id="top">
@@ -12091,9 +12105,34 @@ function faceEdgeItems(loops) {
   function status(msg) { $('#stMsg').textContent = window.AakarU ? window.AakarU.text(msg) : msg; }
   function hint(msg) { $('#hint').textContent = (window.AakarU ? window.AakarU.text(msg) : msg) || ''; }
 
+  /** plain-language help for common terms (shown under the field name) and a small labelled picture for helix / coil / thread dialogs */
+  const HINTS = [
+    [/^Axis direction/, 'The straight line the shape winds around, like the axle of a screw.'], [/^Thread axis/, 'The straight line the thread winds around. Pick a line you drew in the sketch (turn Names on to see L1, L2 …).'],
+    [/^Axis passes through|^Point on axis|^Axis through/, 'Where that axle sits in the model: a point it passes through.'], [/^Start height/, 'Height (along the axis) where the first turn begins.'],
+    [/^Coil radius/, 'Distance from the axle to the curve (half the coil width).'], [/^Pitch\s*[—-]|^Pitch \(mm\)/, 'How far it rises in ONE full turn. Bigger = more stretched out. Length = pitch × turns.'],
+    [/^Pitch \(blank/, 'Distance from one ridge to the next. Leave blank to use the standard coarse value for the size.'],
+    [/^Number of turns|^Turns/, 'How many times it goes round the axis.'], [/^Radius change per turn/, '0 = straight cylinder. A number above 0 makes it widen every turn (a cone).'],
+    [/^Handedness|^Hand$/, 'Right-hand = like a normal screw (clockwise going away). Left-hand is the mirror image.'], [/^Start angle/, 'Where around the circle it starts. 0° = the +X side.'],
+    [/^Wire diameter/, 'Thickness of the spring wire.'], [/^Thread size/, 'ISO metric size. M10 means an outside diameter of 10 mm.'],
+    [/^Representation/, 'Cosmetic = lines only: fast, for drawings. Modelled = a real groove in the solid: slower.'], [/^Thread length/, 'How much of the shaft or hole gets thread.'],
+    [/^Starts at/, 'Which end the thread begins from.'], [/^Operation/, 'Join adds material, Cut removes it, New makes a separate body.'],
+    [/^Tolerance/, 'Makes the tooth slightly smaller on every side so a mating part fits (useful for 3D printing).'], [/^Smoothness/, 'How many steps per turn. More = smoother but slower.'],
+    [/^Round the tooth corners|^Tooth corners|^Corner radius/, 'Rounds the sharp corners of the tooth profile.'], [/^Profile sketch|^1 · Profile/, 'The closed outline of ONE tooth, drawn on a plane that contains the axis.'],
+    [/^Tooth shape/, 'The closed shape that is swept round. Other shapes in the sketch are left alone.'], [/^Solid to join/, 'Which solid the thread is added to or cut from.'],
+    [/^Distance|^Depth/, 'How far the shape is pushed.'], [/^Taper angle/, 'Tilts the sides in (+) or out (−) while pushing.'], [/^Symmetric/, 'Push equally to both sides of the sketch.']
+  ];
+  const aakHint = (label) => { const t = String(label || ''); for (const [re, h] of HINTS) if (re.test(t)) return h; return ''; };
+  const DIAG = '<svg viewBox="0 0 340 150" width="100%" style="display:block"><defs><marker id="ah" markerWidth="7" markerHeight="7" refX="3.5" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7z" fill="#7fc8ff"/></marker></defs>'
+    + '<line x1="95" y1="10" x2="95" y2="140" stroke="#8fa0bb" stroke-dasharray="4 3"/><text x="100" y="16" fill="#8fa0bb" font-size="10">Axis</text>'
+    + [0, 1, 2, 3].map((i) => '<ellipse cx="95" cy="' + (118 - i * 28) + '" rx="46" ry="11" fill="none" stroke="#ff9d3d" stroke-width="2"/>').join('')
+    + '<line x1="141" y1="118" x2="141" y2="90" stroke="#7fc8ff" marker-end="url(#ah)"/><text x="150" y="108" fill="#7fc8ff" font-size="11" font-weight="700">Pitch</text><text x="150" y="120" fill="#8fa0bb" font-size="9.5">rise in 1 turn</text>'
+    + '<line x1="95" y1="118" x2="49" y2="118" stroke="#6ee7a0" marker-end="url(#ah)"/><text x="30" y="140" fill="#6ee7a0" font-size="11" font-weight="700">Radius</text>'
+    + '<path d="M236 130 Q236 100 236 70 T236 20" stroke="#ff9d3d" fill="none" stroke-width="2" stroke-dasharray="2 4" opacity=".0"/><line x1="262" y1="132" x2="262" y2="22" stroke="#ffd27a" marker-end="url(#ah)"/><text x="270" y="78" fill="#ffd27a" font-size="11" font-weight="700">Length</text><text x="270" y="90" fill="#8fa0bb" font-size="9.5">= pitch × turns</text>'
+    + '<circle cx="141" cy="118" r="4" fill="#fff"/><text x="152" y="142" fill="#fff" font-size="10">Start (height, angle)</text></svg>';
   function dialog(title, fields, opts = {}) {
     return new Promise((resolve) => {
       $('#dlgTitle').textContent = title;
+      { const old = document.querySelector('#modal .dlg .aak-diag'); if (old) old.remove(); if (/helix|coil|thread|spring/i.test(title)) { const d = document.createElement('div'); d.className = 'aak-diag'; d.innerHTML = DIAG; $('#dlgForm').insertAdjacentElement('beforebegin', d); } }
       const form = $('#dlgForm'); form.innerHTML = '';
       const els = {};
       const UU = window.AakarU, lenKeys = new Set();      // 8.40: lengths are shown and typed in the unit chosen in Preferences (the callbacks still receive millimetres)
@@ -12102,6 +12141,7 @@ function faceEdgeItems(loops) {
       const values = () => { const o = {}; fields.forEach(f => { const el = els[f.key]; o[f.key] = f.type === 'checkbox' ? el.checked : (f.options || f.optionsFn || f.type === 'text') ? el.value : (lenKeys.has(f.key) ? (String(el.value).trim() === '' && f.blank !== null && !/blank/i.test(f.label) ? 0 : UU.parseNum(el.value)) : parseFloat(el.value)); }); return o; };
       fields.forEach(f => {
         const l = document.createElement('label'); l.textContent = f.label; form.appendChild(l);
+        { const hint = f.help || aakHint(f.label); if (hint) { const sm = document.createElement('small'); sm.className = 'aak-hint'; sm.textContent = hint; l.appendChild(sm); } }   // beginner help under every known term
         let el;
         if (f.options || f.optionsFn) el = document.createElement('select');
         else { el = document.createElement('input'); el.type = f.type === 'checkbox' ? 'checkbox' : (f.type === 'text' || f._len) ? 'text' : 'number'; if (f._len) { el.setAttribute('inputmode', 'decimal'); el.dataset.len = '1'; } el.step = 'any'; if (f.type === 'checkbox') el.checked = !!f.value; else el.value = f.value == null ? '' : f.value; }
@@ -24172,7 +24212,7 @@ precision mediump float; void main(){}`;
     return out;
   }
   function hsweepTools(sk, h, p, f) {
-    const ax = hsAxis(sk, p), a = ax.a, C = ax.C, pitch = num(p.pitch, 3), turns = num(p.turns, 5), hand = p.hand === 'left' ? -1 : 1, ph = rad(num(p.phi0, 0)), tol = Math.max(0, num(p.tol, 0)), per = Math.max(8, Math.min(72, Math.round(num(p.perTurn, 24))));
+    const ax = hsAxis(sk, p), a = ax.a, C = ax.C, pitch = num(p.pitch, 3), turns = num(p.turns, 5), hand = p.hand === 'left' ? -1 : 1, ph = rad(num(p.phi0, 0)), tol = Math.max(0, num(p.tol, 0)), per0 = Math.max(8, Math.min(72, Math.round(num(p.perTurn, 24)))), live = !!(window.__aakarPrev && window.__aakarPrev.type === 'ptHSweep'), per = live ? Math.max(4, Math.min(per0, 10, Math.floor(200 / Math.max(1, turns)))) : per0;   // while the dialog is open the preview is coarser so typing never freezes the app; OK builds the full detail
     if (!(Math.abs(pitch) > 1e-6)) throw new Error('Pitch must not be zero'); if (!(turns >= 0.1)) throw new Error('Number of turns must be at least 0.1');
     const regs = h.pickRegions(sk, p.region, h.seg), tools = [];
     regs.forEach((reg, ri) => {
