@@ -3047,7 +3047,7 @@ body.aaktouch #aakNavPill{display:flex}
       }
       case 'copy': { const b = bodyOf(st, p.body), d = [+p.dx || 0, +p.dy || 0, +p.dz || 0]; putBodies(st, f.id, b.name + ' copy', [transformSolid(b.solid, q => v3.add(q, d), q => q)], f.id, b.bim); return st; }
       case 'deleteBody': (p.bodies || []).forEach(k => { st.bodies.delete(k); st.items.delete(k); }); return st;
-      case 'import': (p.solids || []).forEach((o, i) => { const k = f.id + (i ? '.' + (i + 1) : ''); let sol = CAD.Solid.fromJSON(o.solid); if (p.stepText) {
+      case 'import': (p.solids || []).forEach((o, i) => { const k = f.id + (i ? '.' + (i + 1) : ''); let sol = CAD.Solid.fromJSON(o.solid); try { if (CAD.xRepairHook) sol = CAD.xRepairHook(sol); } catch (eRep) { /* keeps the imported body */ } if (p.stepText) {
           try {   /* free-form STEP (B-spline faces): the exact kernel reads it, and the faceted body is its own mesh (the generic B-spline tessellation drops closed patches) */
             const KX = CAD.exact && CAD.exact.kernel;
             if (KX && KX.stepFree && KX.stepFree.has(p.stepText) && KX.stepFree.read(p.stepText).every((q) => q.free)) { const hs = KX.stepImportAll(p.stepText), h = hs[i]; if (h) { const out = CAD.exact.meshToSolids(KX.mesh(h, 0.001)); if (out.length === 1) sol = out[0]; } }
@@ -36576,6 +36576,7 @@ body.x855 #x86fab{display:none!important}
   function edgePoints(spec, step) {
     if (spec.kind === 'line') { const a = spec.p0, b = spec.p1, n = Math.max(1, Math.ceil(len(sub(b, a)) / step)); return Array.from({ length: n + 1 }, (_, i) => add(a, mul(sub(b, a), i / n))); }
     if (spec.kind === 'circle') { const nn = mul(spec.n, 1 / len(spec.n)), x = len(cross(nn, [1, 0, 0])) > 0.1 ? mul(cross(nn, [1, 0, 0]), 1 / len(cross(nn, [1, 0, 0]))) : mul(cross(nn, [0, 1, 0]), 1 / len(cross(nn, [0, 1, 0]))), y = cross(nn, x), n = Math.max(24, Math.ceil(2 * Math.PI * spec.R / step)); return Array.from({ length: n + 1 }, (_, i) => { const a = 2 * Math.PI * i / n; return add(spec.c, add(mul(x, spec.R * Math.cos(a)), mul(y, spec.R * Math.sin(a)))); }); }
+    if (spec.kind === 'poly' && spec.pts && spec.pts.length > 1) { const out = []; for (let i = 0; i + 1 < spec.pts.length; i++) { const a = spec.pts[i], b = spec.pts[i + 1], n = Math.max(1, Math.ceil(len(sub(b, a)) / step)); for (let k = 0; k < n; k++) out.push(add(a, mul(sub(b, a), k / n))); } out.push(spec.pts[spec.pts.length - 1].slice()); return out; }
     throw new Error('this edge shape cannot be rounded in approximate mode');
   }
   /** round (fillet) the given edges of any closed body with radius r: convex edges by an opening, concave edges by a closing, both limited to a tube around the edges */
@@ -36597,6 +36598,31 @@ body.x855 #x86fab{display:none!important}
         }
       });
       const F = combine(G, null, (i) => { const g = mask[i] - mr, opened = Fo[i] - r, closed = Fc[i] + r, removed = Math.max(FA[i], Math.min(opened, -g)), added = Math.max(closed, -FA[i], g); return Math.min(removed, added); });
+      return extract(F, G, 0);
+    });
+  }
+
+  /** variable-radius round of curved or straight edges of ANY closed body (approximate, signed-distance field): the radius changes linearly with the arc length from r0 at the start of each edge to r1 at its end.
+   *  specs: { kind:'line', p0, p1 } | { kind:'circle', c, n, R } | { kind:'poly', pts:[[x,y,z],...] }; accuracy about one grid cell; the result is flagged approximate. */
+  function filletVariable(h, specs, r0, r1, o) {
+    if (!(r0 > 0 && r1 > 0)) throw new Error('fillet radii must be positive'); const M = triangles(h, (o && o.tol) || 2e-4), rmax = Math.max(r0, r1), rmin = Math.min(r0, r1), flat = Math.abs(r1 - r0) < 1e-9 * rmax, NL = flat ? 1 : Math.max(2, (o && o.levels) || 6);
+    return run('fillet', M, rmin * ((o && o.coarse) || 1), 2.5 * rmax, (G, hh) => {
+      const FA = fieldOf(M, G, 3 * rmax + 3 * hh), mr = 1.2 * rmax, mask = new Float32Array(G.N).fill(1e30), rad = new Float32Array(G.N), { nx, ny, nz, o: go } = G;
+      specs.forEach((sp) => {
+        let pp = edgePoints(sp, hh * 0.6), cum = [0]; for (let i = 1; i < pp.length; i++) cum.push(cum[i - 1] + len(sub(pp[i], pp[i - 1]))); const Ltot = cum[cum.length - 1] || 1, sb = Math.max(0, (sp.setback != null ? sp.setback : (o && o.setback)) || 0);
+        if (sb > 0) { if (!(2 * sb < Ltot)) throw new Error('the setback is longer than half the edge'); const keep = pp.map((_, i) => i).filter((i) => cum[i] >= sb && cum[i] <= Ltot - sb); pp = keep.map((i) => pp[i]); cum = keep.map((i) => cum[i]); }
+        const mn = [0, 1, 2].map((q) => Math.min(...pp.map((p) => p[q])) - mr), mx = [0, 1, 2].map((q) => Math.max(...pp.map((p) => p[q])) + mr);
+        const lo = [0, 1, 2].map((q) => Math.max(0, Math.floor((mn[q] - go[q]) / hh))), hi = [Math.min(nx - 1, Math.ceil((mx[0] - go[0]) / hh)), Math.min(ny - 1, Math.ceil((mx[1] - go[1]) / hh)), Math.min(nz - 1, Math.ceil((mx[2] - go[2]) / hh))];
+        for (let k = lo[2]; k <= hi[2]; k++) for (let j = lo[1]; j <= hi[1]; j++) for (let i = lo[0]; i <= hi[0]; i++) {
+          const id = (k * ny + j) * nx + i, c = [go[0] + i * hh, go[1] + j * hh, go[2] + k * hh]; let d = Infinity, bi = 0;
+          for (let q = 0; q < pp.length; q++) { const e = Math.hypot(c[0] - pp[q][0], c[1] - pp[q][1], c[2] - pp[q][2]); if (e < d) { d = e; bi = q; } }
+          if (d < mask[id]) { mask[id] = d; rad[id] = r0 + (r1 - r0) * (cum[bi] / Ltot); }
+        }
+      });
+      const levels = []; for (let l = 0; l < NL; l++) {
+        const rl = flat ? r0 : rmin + (rmax - rmin) * l / (NL - 1), Mi = extract(FA, G, -rl), Fo = fieldOf(Mi, G, 3 * rl + 3 * hh), Mc = extract(FA, G, rl), Fc = fieldOf(Mc, G, 3 * rl + 3 * hh);
+        levels.push(combine(G, null, (i) => { const g = mask[i] - 1.2 * rl, opened = Fo[i] - rl, closed = Fc[i] + rl, removed = Math.max(FA[i], Math.min(opened, -g)), added = Math.max(closed, -FA[i], g); return Math.min(removed, added); })); }
+      const F = combine(G, null, (i) => { if (mask[i] > 1e29 || NL === 1) return levels[0][i]; const t = Math.max(0, Math.min(1, (rad[i] - rmin) / (rmax - rmin))) * (NL - 1), a = Math.min(NL - 2, Math.floor(t)), f = t - a; return levels[a][i] * (1 - f) + levels[a + 1][i] * f; });
       return extract(F, G, 0);
     });
   }
@@ -36629,7 +36655,7 @@ body.x855 #x86fab{display:none!important}
   const wrapA = (name, fn) => { const o = K[name]; if (typeof o !== 'function' || o.__meshWrapped) return; const w = function (h, ...a) { const i = h && approx.get(h); return i && i.props ? fn(i, h, ...a) : o.call(this, h, ...a); }; w.__meshWrapped = true; K[name] = w; };
   wrapA('volume', (i) => i.props.volume); wrapA('area', (i) => i.props.area); wrapA('massProps', (i) => i.props);
   wrapA('validate', (i) => ({ ok: !!i.closed, issues: i.closed ? [] : ['the approximate result is not closed'], counts: { faces: 0 }, approximate: true }));
-  K.meshops = { autoRound: false, fieldBoolean, offset, shell, fillet, boolean, isApprox: (h) => approx.get(h) || null, triangles, sdfOfMesh, extract, version: '1.5.0' };
+  K.meshops = { autoRound: false, fieldBoolean, offset, shell, fillet, filletVariable, boolean, isApprox: (h) => approx.get(h) || null, triangles, sdfOfMesh, extract, version: '1.5.0' };
   K.features = (K.features || []).concat(['approx-offset', 'approx-shell', 'approx-fillet', 'approx-nurbs-booleans']);
   void volOf;
 })(window.AakarKernel);
@@ -61124,15 +61150,16 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
     // ---- variable-radius fillet on straight edges between flat faces
     C.featExt.xVFillet = function (f, st2, h) {
       var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); var k = ready(); if (typeof k.filletVariable !== 'function') throw new Error('Variable fillet needs AakarKernel 1.12 as the exact kernel');
-      var rec = recOf(b.solid); (p.edges || []).forEach(function (e) { rec = { op: 'vfillet', a: rec, spec: e, r0: num(p.r0, 2), r1: num(p.r1, 5), opts: num(p.rm, 0) > 0 ? { rm: +p.rm, tm: num(p.tm, 0.5) } : {} }; });
+      var rec = recOf(b.solid), curved = (p.edges || []).filter(function (e) { return e.kind === 'poly'; }); if (curved.length) { if (curved.length !== (p.edges || []).length) throw new Error('Select either straight edges (exact) or curved edges (approximate), not both in one step'); if (!k.meshops || typeof k.meshops.filletVariable !== 'function') throw new Error('Curved variable fillet needs AakarKernel 1.12'); curved.forEach(function (e) { if (num(p.setback, 0) > 0) e.setback = +p.setback; }); var ap0 = k.meshops.filletVariable(X.replay(rec), curved, num(p.r0, 2), num(p.r1, 5), { coarse: 1.8 }), outs = X.meshToSolids(k.mesh(ap0, 0.001)); if (!outs.length) throw new Error('The approximate fillet produced no solid'); h.setSolid(st2, b, outs[0]); return st2; } (p.edges || []).forEach(function (e) { rec = { op: 'vfillet', a: rec, spec: e, r0: num(p.r0, 2), r1: num(p.r1, 5), opts: num(p.rm, 0) > 0 ? { rm: +p.rm, tm: num(p.tm, 0.5) } : {} }; });
       if (!(p.edges || []).length) throw new Error('No edge selected'); return putResult(st2, h, b, f, rec);
     };
     P.FUI.xVFillet = function (f, stt) {
       var p = f.params;
       return { fields: [{ key: 'body', label: 'Solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } }, { key: 'r0', label: 'Radius at the start of the edge (mm)', value: num(p.r0, 2) }, { key: 'r1', label: 'Radius at the end (mm)', value: num(p.r1, 5) },
-        { key: 'rm', label: 'Middle radius (mm, 0 = straight change)', value: num(p.rm, 0) }, { key: 'tm', label: 'Middle radius position (0..1 along the edge)', value: num(p.tm, 0.5), show: function (v) { return num(v.rm, 0) > 0; } }],
-        note: (p.edges ? p.edges.length : 0) + ' edge(s). The rolled surface is exact: a cone (a cylinder where the radius is constant), two joined cones with a middle radius. Straight edges between two flat faces only; a round that does not fit is refused and the largest radius that fits is reported.',
-        apply: function (v) { return Object.assign({}, p, { body: v.body, r0: num(v.r0, 2), r1: num(v.r1, 5), rm: num(v.rm, 0), tm: num(v.tm, 0.5) }); } };
+        { key: 'rm', label: 'Middle radius (mm, 0 = straight change)', value: num(p.rm, 0) }, { key: 'tm', label: 'Middle radius position (0..1 along the edge)', value: num(p.tm, 0.5), show: function (v) { return num(v.rm, 0) > 0; } },
+        { key: 'setback', label: 'Setback from the ends (mm, curved edges only: the round stops short of each end)', value: num(p.setback, 0) }],
+        note: (p.edges ? p.edges.length : 0) + ' edge(s). The rolled surface is exact: a cone (a cylinder where the radius is constant), two joined cones with a middle radius. Straight edges between two flat faces are exact; a round that does not fit is refused and the largest radius that fits is reported. Curved edges are rounded APPROXIMATELY (signed-distance field, a few percent to ~25% volume error on small rounds, slow, faceted result) - for preview and printing, not for exact follow-up operations.',
+        apply: function (v) { return Object.assign({}, p, { body: v.body, r0: num(v.r0, 2), r1: num(v.r1, 5), rm: num(v.rm, 0), tm: num(v.tm, 0.5), setback: num(v.setback, 0) }); } };
     };
 
     // ---- assembly joint: moves a body by a joint value (angle in deg / travel in mm); edit the value to move the part
@@ -61196,6 +61223,26 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
       { key: 'flip', label: 'Faces', value: p.flip || 'opposed', options: [['opposed', 'Face to face (touching)'], ['same', 'Facing the same way']] }, { key: 'gap', label: 'Gap (mm, negative = overlap)', value: num(p.gap, 0) }, { key: 'angle', label: 'Spin about the face normal (deg)', value: num(p.angle, 0) }],
       note: 'Moves the first solid rigidly so its face lies on the target face. Flat faces only; the solid keeps its exact history.', apply: function (v) { return Object.assign({}, p, { body: v.body, flip: v.flip, gap: num(v.gap, 0), angle: num(v.angle, 0) }); } }; };
 
+    // ---- closed linkage (four-bar and similar): link bodies in chain order, one hinge per link, last link pinned back to the ground
+    C.featNames.xLinkage = 'Linkage (closed loop)';
+    C.featExt.xLinkage = function (f, st2, h) {
+      var p = f.params, k = ready(); if (typeof k.solveLoop !== 'function') throw new Error('Linkages need AakarKernel 1.12 as the exact kernel');
+      var ax = unit(AX[p.axisk] || [0, 0, 1]), bodies = (p.bodies || []).map(function (id) { var b = st2.bodies.get(id); if (!b) throw new Error('A link body is missing'); return b; });
+      if (bodies.length < 2 || bodies.length !== (p.pivots || []).length) throw new Error('A linkage needs one pivot per link (at least 2 links)');
+      var joints = p.pivots.map(function (o) { return { type: 'revolute', o: o.map(Number), axis: ax }; }), cl = p.close.map(Number), loop = { markers: [cl, add(cl, ax)], targets: [cl, add(cl, ax)] };
+      var q = num(p.q, 0), n = Math.max(1, Math.ceil(Math.abs(q) / 4)), z0 = joints.map(function () { return 0; }), r0 = k.solveLoop(joints, loop, z0, { fixed: { 0: 0 } });
+      if (r0.residual > 1e-5 * Math.max(1, bodyDiag(bodies[0].solid))) throw new Error('The links do not form a closed loop in their current position (the last pivot must sit on the ground pin)');
+      var seq = k.driveLoop(joints, loop, 0, { from: 0, to: q, steps: n, q0: z0 }), r = seq[seq.length - 1];
+      if (!r.converged) throw new Error('The linkage cannot reach this angle (it locks up, or a link is too short)');
+      bodies.forEach(function (b, i) { var pz = r.poses[i]; putResult(st2, h, b, f, xf(recOf(b.solid), pz.R, pz.t)); }); return st2;
+    };
+    P.FUI.xLinkage = function (f, stt) { var p = f.params; return { fields: [{ key: 'q', label: 'First link angle (deg)', value: num(p.q, 0) }, { key: 'axisk', label: 'Hinge axis', value: p.axisk || 'z', options: AXOPT }],
+      note: (p.bodies ? p.bodies.length : 0) + ' links. The links must form a closed loop in the pose they are modelled in; the first link is driven and the others follow. Edit the angle to move it.', apply: function (v) { return Object.assign({}, p, { q: num(v.q, 0), axisk: v.axisk }); } }; };
+
+    // ---- automatic repair of open / non-manifold imported bodies (called by the importer)
+    function openEdges(sol) { var m = new Map(), n = 0; sol.F.forEach(function (f) { (f.loops || []).forEach(function (L) { for (var i = 0; i < L.length; i++) { var a = L[i], b = L[(i + 1) % L.length], k = a < b ? a + '_' + b : b + '_' + a, e = m.get(k) || 0; m.set(k, e + 1); } }); }); m.forEach(function (c) { if (c !== 2) n++; }); return n; }
+    C.xRepairHook = function (sol) { try { if (!sol || !sol.F || !sol.F.length || window.AAKAR_AUTOREPAIR === false || X.state !== 'ready' || !X.kernel || typeof X.kernel.heal !== 'function') return sol; if (openEdges(sol) === 0) return sol; var r = repairSolid(sol, 1e-6); if (r.solids.length >= 1 && r.solids[0].volume() > 0) { (C.importRepairs = C.importRepairs || []).push(r.report); return r.solids[0]; } } catch (e) { /* keeps the imported body */ } return sol; };
+
     // ---------------------------------------------------------------- commands (buttons)
     async function make(type, title, prm, nm) { try { var f = await P.createViaFUI(type, title, prm); if (f) { f.name = nm + ' ' + (P.bodyByKey(prm.body) || {}).name; P.refreshPanels(); } } catch (e) { P.toast(title + ': ' + e.message, true); } }
     function cmdSplit() { var b = selBody(); if (!b) return; var prm = { body: b.key, axis: 'z', offset: Math.round(((b.solid.bbox().min[2] + b.solid.bbox().max[2]) / 2) * 100) / 100, keep: 'both' }; make('xSplit', 'Split body (exact)', prm, 'Split'); }
@@ -61214,12 +61261,18 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
       var faces = []; for (var i = 0; i < s.faces.length; i++) { var fc = b.solid.F[s.faces[i]]; if (!fc || fc.group) return P.toast('Draft needs flat faces only', true); var c = b.solid.faceCentroid(s.faces[i]); faces.push({ point: [+c[0].toFixed(6), +c[1].toFixed(6), +c[2].toFixed(6)], normal: fc.n.slice() }); }
       make('xDraft', 'Draft angle (exact)', { body: b.key, faces: faces, angle: 3, pullk: '+z', pull: [0, 0, 1] }, 'Draft');
     }
+    function chainPts(V, segs) {   // order the segments of one edge into a polyline of points
+      var adj = new Map(), key = function (i) { return i; }; segs.forEach(function (sg) { [[sg[0], sg[1]], [sg[1], sg[0]]].forEach(function (q) { var a = adj.get(q[0]) || []; a.push(q[1]); adj.set(q[0], a); }); });
+      var start = null; adj.forEach(function (v, k) { if (start === null && v.length === 1) start = k; }); if (start === null) start = segs[0][0]; var out = [start], seen = new Set([start]), cur = start, guard = 0;
+      while (guard++ < 100000) { var nx = (adj.get(cur) || []).filter(function (q) { return !seen.has(q); })[0]; if (nx === undefined) break; out.push(nx); seen.add(nx); cur = nx; }
+      if (out.length < 2) return null; return out.map(function (i) { return V[i].map(function (x) { return +x.toFixed(6); }); });
+    }
     function cmdVFillet() {
       var b = selBody(); if (!b) return; var s = P.st.sel; if (!(s && s.type === 'edge' && s.edges && s.edges.length)) return P.toast('Select one or more straight edges first (Edge filter, Shift-click for several)', true);
       var V = b.solid.V, edges = [];
       for (var i = 0; i < s.edges.length; i++) { var le = s.edges[i]; if (!le || !le.segs || !le.segs.length || !le.faces || le.faces.length < 2) return P.toast('Pick a plain edge between two faces', true);
         var pts = []; le.segs.forEach(function (sg) { pts.push(V[sg[0]], V[sg[1]]); }); var a0 = pts[0], p0 = pts.reduce(function (m, q) { return Math.hypot.apply(null, sub(q, a0)) > Math.hypot.apply(null, sub(m, a0)) ? q : m; }, a0), p1 = pts.reduce(function (m, q) { return Math.hypot.apply(null, sub(q, p0)) > Math.hypot.apply(null, sub(m, p0)) ? q : m; }, p0);
-        var L = Math.hypot.apply(null, sub(p1, p0)), u = mul(sub(p1, p0), 1 / (L || 1)); if (!(L > 1e-9) || pts.some(function (q) { var d = sub(q, p0); return Math.hypot.apply(null, sub(d, mul(u, dot(d, u)))) > 1e-6 * Math.max(1, L); })) return P.toast('Variable fillet needs straight edges', true);
+        var L = Math.hypot.apply(null, sub(p1, p0)), u = mul(sub(p1, p0), 1 / (L || 1)); if (!(L > 1e-9) || pts.some(function (q) { var d = sub(q, p0); return Math.hypot.apply(null, sub(d, mul(u, dot(d, u)))) > 1e-6 * Math.max(1, L); })) { var chain = chainPts(V, le.segs); if (!chain) return P.toast('Could not follow this edge', true); edges.push({ kind: 'poly', pts: chain }); continue; }
         var fa = b.solid.F[le.faces[0]], fb = b.solid.F[le.faces[1]]; if (fa.group || fb.group) return P.toast('Both faces next to the edge must be flat', true);
         edges.push({ p0: p0.map(function (x) { return +x.toFixed(6); }), p1: p1.map(function (x) { return +x.toFixed(6); }), nA: fa.n.slice(), nB: fb.n.slice() }); }
       make('xVFillet', 'Variable fillet (exact kernel)', { body: b.key, edges: edges, r0: 2, r1: 5, rm: 0, tm: 0.5 }, 'Variable fillet');
@@ -61266,6 +61319,32 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
       x.onclick = function () { poseBox.remove(); poseBox = null; try { P.commitFeature && P.refreshPanels && P.refreshPanels(); } catch (e) { /* ignore */ } };
       poseBox.append(lab, rg, x); document.body.appendChild(poseBox);
     }
+
+    async function cmdLinkage() {
+      var s = P.st.sel, ids = s && s.bodyIds && s.bodyIds.length >= 2 ? s.bodyIds.slice() : null; if (!ids) return P.toast('Select the link bodies in chain order first (Shift-click): crank, coupler, rocker...', true);
+      var bs = ids.map(function (id) { return P.bodyByKey(id); }), bb = bs.map(function (b) { return b.solid.bbox(); }), fields = [];
+      var mid = function (a, b) { var o = [0, 1, 2].map(function (i) { return (Math.max(a.min[i], b.min[i]) + Math.min(a.max[i], b.max[i])) / 2; }); return o.map(function (x) { return +x.toFixed(3); }); };
+      bs.forEach(function (b, i) { var o = i === 0 ? [bb[0].min[0], (bb[0].min[1] + bb[0].max[1]) / 2, (bb[0].min[2] + bb[0].max[2]) / 2].map(function (x) { return +x.toFixed(3); }) : mid(bb[i - 1], bb[i]);
+        ['x', 'y', 'z'].forEach(function (c, j) { fields.push({ key: 'p' + i + c, label: 'Pivot of "' + b.name + '" ' + (i ? 'with the previous link' : 'with the ground') + ' - ' + c.toUpperCase() + ' (mm)', value: o[j] }); }); });
+      var L = bb[bb.length - 1], cc = [L.max[0], (L.min[1] + L.max[1]) / 2, (L.min[2] + L.max[2]) / 2].map(function (x) { return +x.toFixed(3); });
+      ['x', 'y', 'z'].forEach(function (c, j) { fields.push({ key: 'c' + c, label: 'Ground pin of the last link - ' + c.toUpperCase() + ' (mm)', value: cc[j] }); }); fields.push({ key: 'axisk', label: 'Hinge axis', value: 'z', options: AXOPT }, { key: 'q', label: 'First link angle (deg)', value: 0 });
+      var v = await P.dialog('Linkage (closed loop)', fields, { note: 'Pivots are the hinge points between links, in the pose the links are modelled in. The last link also pins to the ground at the ground pin; that gives the loop.' }); if (!v) return;
+      var pivots = bs.map(function (b, i) { return [num(v['p' + i + 'x'], 0), num(v['p' + i + 'y'], 0), num(v['p' + i + 'z'], 0)]; });
+      try { var f = await P.createViaFUI('xLinkage', 'Linkage (closed loop)', { bodies: ids, pivots: pivots, close: [num(v.cx, 0), num(v.cy, 0), num(v.cz, 0)], axisk: v.axisk, q: num(v.q, 0) }); if (f) { f.name = 'Linkage'; P.refreshPanels(); } } catch (e) { P.toast('Linkage: ' + e.message, true); }
+    }
+    // ---- drag a joint with the mouse: select a solid that has a Joint, press Drag joint, then drag in the 3D view (horizontal movement changes the value)
+    var dragOn = false, dragCv = null, dragSt = null;
+    function jointFeatFor(sel) { var feats = P.st.doc.features.filter(function (f) { return f.type === 'xJoint' && /revolute|slider|cylindrical/.test(f.params.jtype || 'revolute'); }); if (!feats.length) return null; var m = sel && sel.bodyId ? feats.filter(function (x) { return x.params.body === sel.bodyId; }) : []; return (m.length ? m : feats).slice(-1)[0]; }
+    function dragDown(e) { if (!dragOn) return; var f = jointFeatFor(P.st.sel); if (!f) return; e.preventDefault(); e.stopPropagation(); dragSt = { f: f, x: e.clientX, q: num(f.params.q, 0), ang: (f.params.jtype || 'revolute') !== 'slider', raf: 0 }; try { dragCv.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } }
+    function dragMove(e) { if (!dragOn || !dragSt) return; e.preventDefault(); e.stopPropagation(); var p = dragSt.f.params, v = dragSt.q + (e.clientX - dragSt.x) * (dragSt.ang ? 0.5 : 0.25);
+      if (p.lim === 'yes') v = Math.max(num(p.min, -90), Math.min(num(p.max, 90), v)); p.q = Math.round(v * 10) / 10; if (dragSt.raf) return; dragSt.raf = requestAnimationFrame(function () { if (dragSt) dragSt.raf = 0; try { CAD.feat.invalidate(P.st.doc, 0); P.regenerate(); P.status((dragSt ? (dragSt.f.name || 'Joint') : '') + ' = ' + p.q + (dragSt && !dragSt.ang ? ' mm' : '°')); } catch (x) { /* ignore */ } }); }
+    function dragUp(e) { if (!dragOn || !dragSt) return; e.preventDefault(); e.stopPropagation(); dragSt = null; try { P.refreshPanels(); } catch (x) { /* ignore */ } }
+    function cmdDragJoint() {
+      dragCv = document.getElementById('cv'); if (!dragCv) return P.toast('No 3D view', true);
+      if (dragOn) { dragOn = false; ['pointerdown', 'pointermove', 'pointerup'].forEach(function (n, i) { dragCv.removeEventListener(n, [dragDown, dragMove, dragUp][i], true); }); return P.toast('Drag joint off'); }
+      if (!jointFeatFor(P.st.sel)) return P.toast('Add a Joint (hinge or slider) first', true);
+      dragOn = true; ['pointerdown', 'pointermove', 'pointerup'].forEach(function (n, i) { dragCv.addEventListener(n, [dragDown, dragMove, dragUp][i], true); }); P.toast('Drag joint on: drag left / right in the 3D view. Press the button again to stop.');
+    }
     function qk() { var k = ready(); if (typeof k.section !== 'function') { var A = window.AakarKernel && window.AakarKernel.kernel; if (A && typeof A.section === 'function' && k === A) return A; throw new Error('Measurements need AakarKernel as the exact kernel'); } return k; }
     function handleOf(b) { return X.replay(recOf(b.solid)); }
     var fmt = function (x) { return (Math.round(x * 1e4) / 1e4).toString(); };
@@ -61304,6 +61383,8 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
       ['xjoint', 'Joint (assembly)', cmdJoint, 'Add a joint (hinge, slider, cylindrical, planar, ball) that poses the selected solid. Select a flat face first to use its normal as the axis', IC.joint],
       ['xmate', 'Mate (face to face)', cmdMate, 'Mate two solids: select a flat face on the first solid, press Mate, select a flat face on the second solid, press Mate again', IC.mate],
       ['xpose', 'Pose joint (slider)', cmdPose, 'Drag a slider to move the last joint of the selected solid live', IC.joint],
+      ['xlink', 'Linkage (closed loop)', cmdLinkage, 'Closed linkage such as a four-bar: select the links in chain order, set the hinge points and drive the first link', IC.joint],
+      ['xdrag', 'Drag joint (mouse)', cmdDragJoint, 'Toggle: drag in the 3D view to move the selected solid joint (hinge or slider)', IC.joint],
       ['xmotion', 'Motion study', cmdMotion, 'Sweep the selected solid through a joint range and report where it collides with the other solids', IC.motion],
       ['xrepair', 'Repair body', cmdRepair, 'Clean up a messy imported body: weld, remove duplicate / degenerate triangles, fix orientation, close small holes', IC.thick],
       ['xthick', 'Wall thickness', cmdThick, 'Thinnest wall of the selected body (sampled)', IC.thick]
@@ -61317,7 +61398,7 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
     }
     /** called first by the existing Mirror / Linear / Circular commands: true = handled here (exact route), false = the old tool carries on */
     function route(name) { if (window.AAKAR_XROUTE === false || !ROUTE[name] || !exactSingle()) return false; ROUTE[name](); return true; }
-    window.AAKAR_XTOOLS = { route: route, exactSingle: exactSingle, draft: cmdDraft, vfillet: cmdVFillet, split: cmdSplit, hole: cmdHole, mirror: cmdMirror, linear: cmdLin, circular: cmdCir, section: cmdSection, distance: cmdDistance, thickness: cmdThick, joint: cmdJoint, motion: cmdMotion, repair: cmdRepair, pose: cmdPose, mate: cmdMate, repairSolid: repairSolid };
+    window.AAKAR_XTOOLS = { route: route, exactSingle: exactSingle, draft: cmdDraft, vfillet: cmdVFillet, split: cmdSplit, hole: cmdHole, mirror: cmdMirror, linear: cmdLin, circular: cmdCir, section: cmdSection, distance: cmdDistance, thickness: cmdThick, joint: cmdJoint, motion: cmdMotion, repair: cmdRepair, openEdges: openEdges, linkage: cmdLinkage, dragJoint: cmdDragJoint, pose: cmdPose, mate: cmdMate, repairSolid: repairSolid };
   }
 })();
 </script>

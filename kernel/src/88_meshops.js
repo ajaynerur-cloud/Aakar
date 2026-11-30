@@ -182,6 +182,7 @@
   function edgePoints(spec, step) {
     if (spec.kind === 'line') { const a = spec.p0, b = spec.p1, n = Math.max(1, Math.ceil(len(sub(b, a)) / step)); return Array.from({ length: n + 1 }, (_, i) => add(a, mul(sub(b, a), i / n))); }
     if (spec.kind === 'circle') { const nn = mul(spec.n, 1 / len(spec.n)), x = len(cross(nn, [1, 0, 0])) > 0.1 ? mul(cross(nn, [1, 0, 0]), 1 / len(cross(nn, [1, 0, 0]))) : mul(cross(nn, [0, 1, 0]), 1 / len(cross(nn, [0, 1, 0]))), y = cross(nn, x), n = Math.max(24, Math.ceil(2 * Math.PI * spec.R / step)); return Array.from({ length: n + 1 }, (_, i) => { const a = 2 * Math.PI * i / n; return add(spec.c, add(mul(x, spec.R * Math.cos(a)), mul(y, spec.R * Math.sin(a)))); }); }
+    if (spec.kind === 'poly' && spec.pts && spec.pts.length > 1) { const out = []; for (let i = 0; i + 1 < spec.pts.length; i++) { const a = spec.pts[i], b = spec.pts[i + 1], n = Math.max(1, Math.ceil(len(sub(b, a)) / step)); for (let k = 0; k < n; k++) out.push(add(a, mul(sub(b, a), k / n))); } out.push(spec.pts[spec.pts.length - 1].slice()); return out; }
     throw new Error('this edge shape cannot be rounded in approximate mode');
   }
   /** round (fillet) the given edges of any closed body with radius r: convex edges by an opening, concave edges by a closing, both limited to a tube around the edges */
@@ -203,6 +204,31 @@
         }
       });
       const F = combine(G, null, (i) => { const g = mask[i] - mr, opened = Fo[i] - r, closed = Fc[i] + r, removed = Math.max(FA[i], Math.min(opened, -g)), added = Math.max(closed, -FA[i], g); return Math.min(removed, added); });
+      return extract(F, G, 0);
+    });
+  }
+
+  /** variable-radius round of curved or straight edges of ANY closed body (approximate, signed-distance field): the radius changes linearly with the arc length from r0 at the start of each edge to r1 at its end.
+   *  specs: { kind:'line', p0, p1 } | { kind:'circle', c, n, R } | { kind:'poly', pts:[[x,y,z],...] }; accuracy about one grid cell; the result is flagged approximate. */
+  function filletVariable(h, specs, r0, r1, o) {
+    if (!(r0 > 0 && r1 > 0)) throw new Error('fillet radii must be positive'); const M = triangles(h, (o && o.tol) || 2e-4), rmax = Math.max(r0, r1), rmin = Math.min(r0, r1), flat = Math.abs(r1 - r0) < 1e-9 * rmax, NL = flat ? 1 : Math.max(2, (o && o.levels) || 6);
+    return run('fillet', M, rmin * ((o && o.coarse) || 1), 2.5 * rmax, (G, hh) => {
+      const FA = fieldOf(M, G, 3 * rmax + 3 * hh), mr = 1.2 * rmax, mask = new Float32Array(G.N).fill(1e30), rad = new Float32Array(G.N), { nx, ny, nz, o: go } = G;
+      specs.forEach((sp) => {
+        let pp = edgePoints(sp, hh * 0.6), cum = [0]; for (let i = 1; i < pp.length; i++) cum.push(cum[i - 1] + len(sub(pp[i], pp[i - 1]))); const Ltot = cum[cum.length - 1] || 1, sb = Math.max(0, (sp.setback != null ? sp.setback : (o && o.setback)) || 0);
+        if (sb > 0) { if (!(2 * sb < Ltot)) throw new Error('the setback is longer than half the edge'); const keep = pp.map((_, i) => i).filter((i) => cum[i] >= sb && cum[i] <= Ltot - sb); pp = keep.map((i) => pp[i]); cum = keep.map((i) => cum[i]); }
+        const mn = [0, 1, 2].map((q) => Math.min(...pp.map((p) => p[q])) - mr), mx = [0, 1, 2].map((q) => Math.max(...pp.map((p) => p[q])) + mr);
+        const lo = [0, 1, 2].map((q) => Math.max(0, Math.floor((mn[q] - go[q]) / hh))), hi = [Math.min(nx - 1, Math.ceil((mx[0] - go[0]) / hh)), Math.min(ny - 1, Math.ceil((mx[1] - go[1]) / hh)), Math.min(nz - 1, Math.ceil((mx[2] - go[2]) / hh))];
+        for (let k = lo[2]; k <= hi[2]; k++) for (let j = lo[1]; j <= hi[1]; j++) for (let i = lo[0]; i <= hi[0]; i++) {
+          const id = (k * ny + j) * nx + i, c = [go[0] + i * hh, go[1] + j * hh, go[2] + k * hh]; let d = Infinity, bi = 0;
+          for (let q = 0; q < pp.length; q++) { const e = Math.hypot(c[0] - pp[q][0], c[1] - pp[q][1], c[2] - pp[q][2]); if (e < d) { d = e; bi = q; } }
+          if (d < mask[id]) { mask[id] = d; rad[id] = r0 + (r1 - r0) * (cum[bi] / Ltot); }
+        }
+      });
+      const levels = []; for (let l = 0; l < NL; l++) {
+        const rl = flat ? r0 : rmin + (rmax - rmin) * l / (NL - 1), Mi = extract(FA, G, -rl), Fo = fieldOf(Mi, G, 3 * rl + 3 * hh), Mc = extract(FA, G, rl), Fc = fieldOf(Mc, G, 3 * rl + 3 * hh);
+        levels.push(combine(G, null, (i) => { const g = mask[i] - 1.2 * rl, opened = Fo[i] - rl, closed = Fc[i] + rl, removed = Math.max(FA[i], Math.min(opened, -g)), added = Math.max(closed, -FA[i], g); return Math.min(removed, added); })); }
+      const F = combine(G, null, (i) => { if (mask[i] > 1e29 || NL === 1) return levels[0][i]; const t = Math.max(0, Math.min(1, (rad[i] - rmin) / (rmax - rmin))) * (NL - 1), a = Math.min(NL - 2, Math.floor(t)), f = t - a; return levels[a][i] * (1 - f) + levels[a + 1][i] * f; });
       return extract(F, G, 0);
     });
   }
@@ -235,7 +261,7 @@
   const wrapA = (name, fn) => { const o = K[name]; if (typeof o !== 'function' || o.__meshWrapped) return; const w = function (h, ...a) { const i = h && approx.get(h); return i && i.props ? fn(i, h, ...a) : o.call(this, h, ...a); }; w.__meshWrapped = true; K[name] = w; };
   wrapA('volume', (i) => i.props.volume); wrapA('area', (i) => i.props.area); wrapA('massProps', (i) => i.props);
   wrapA('validate', (i) => ({ ok: !!i.closed, issues: i.closed ? [] : ['the approximate result is not closed'], counts: { faces: 0 }, approximate: true }));
-  K.meshops = { autoRound: false, fieldBoolean, offset, shell, fillet, boolean, isApprox: (h) => approx.get(h) || null, triangles, sdfOfMesh, extract, version: '1.5.0' };
+  K.meshops = { autoRound: false, fieldBoolean, offset, shell, fillet, filletVariable, boolean, isApprox: (h) => approx.get(h) || null, triangles, sdfOfMesh, extract, version: '1.5.0' };
   K.features = (K.features || []).concat(['approx-offset', 'approx-shell', 'approx-fillet', 'approx-nurbs-booleans']);
   void volOf;
 })(window.AakarKernel);

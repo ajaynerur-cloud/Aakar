@@ -40,4 +40,13 @@ run('heal', () => {
   const P2 = P.concat([100, 100, 100, 101, 100, 100, 100, 101, 100]), I2 = I.concat([P.length / 3, P.length / 3 + 1, P.length / 3 + 2]);
   r = K.heal({ positions: P2, indices: I2 }); T('stray piece dropped', rel(K.volume(r.body), 24000) < 1e-6 && r.report.componentsDropped >= 1);
 });
+run('approximate variable round on a curved edge', () => {
+  const half = K.cut(K.cylinder(20, 15), K.translate(K.box(60, 60, 40), [-30, -60, -10])), pts = []; for (let i = 0; i <= 40; i++) { const a = PI * i / 40; pts.push([20 * Math.cos(a), 20 * Math.sin(a), 15]); }
+  const v0 = K.volume(half), r = K.meshops.filletVariable(half, [{ kind: 'poly', pts }], 1, 3, { coarse: 1.8 }), rem = v0 - K.volume(r);
+  let ex = 0; for (let i = 0; i < 1000; i++) { const rr = 1 + 2 * (i + 0.5) / 1000; ex += (1 - PI / 4) * rr * rr * PI * (20 - rr * 0.2232) / 1000; }
+  T('removes material, within a factor 2 of the exact volume (approximate mode)', rem > 0.5 * ex && rem < 2 * ex, rem.toFixed(1) + ' vs exact ' + ex.toFixed(1));
+  T('flagged approximate', !!K.meshops.isApprox(r));
+  const sb = K.meshops.filletVariable(half, [{ kind: 'poly', pts, setback: 6 }], 1, 3, { coarse: 1.8 }); T('setback leaves the ends unrounded (removes less)', v0 - K.volume(sb) < rem, (v0 - K.volume(sb)).toFixed(1));
+  T('setback longer than half the edge refused', !!thr(() => K.meshops.filletVariable(half, [{ kind: 'poly', pts, setback: 40 }], 1, 3, { coarse: 1.8 })));
+});
 console.log(p + ' passed, ' + f + ' failed'); process.exit(f ? 1 : 0);
