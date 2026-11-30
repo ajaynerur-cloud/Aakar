@@ -14421,6 +14421,24 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
   document.querySelectorAll('.tab').forEach(t => t.onclick = () => { document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t)); document.querySelectorAll('.tabbody').forEach(x => x.classList.toggle('hidden', x.id !== 'tab-' + t.dataset.tab)); });
   function segSet(id, val) { document.querySelectorAll(id + ' button').forEach(b => b.classList.toggle('on', (b.dataset.f || b.dataset.v) === val)); }
   document.querySelectorAll('#segFilter button').forEach(b => b.onclick = () => setFilter(b.dataset.f));
+  // Auto-pick hint: a small tag beside the cursor says what a click would select (Vertex / Edge / Face), so there is no need to switch the filter by hand. Double-click a face = its body.
+  (function () {
+    const cv = document.getElementById('cv'), vp = document.getElementById('viewport'); if (!cv || !vp) return;
+    const tag = document.createElement('div'); tag.id = 'pickTag'; tag.style.cssText = 'position:absolute;z-index:7;pointer-events:none;display:none;font:600 10.5px system-ui,sans-serif;padding:2px 7px;border-radius:4px;background:rgba(20,26,38,.88);color:#dfe6f3;border:1px solid #3a4862;white-space:nowrap'; vp.appendChild(tag);
+    let pend = 0, xy = null, last = '';
+    const hide = () => { if (tag.style.display !== 'none') tag.style.display = 'none'; last = ''; };
+    cv.addEventListener('pointermove', (e) => {
+      if (e.buttons) return hide(); const r = cv.getBoundingClientRect(); xy = [e.clientX - r.left, e.clientY - r.top, e.clientX - r.left + 16, e.clientY - r.top + 18];
+      if (pend) return; pend = requestAnimationFrame(() => {
+        pend = 0; if (!xy) return;
+        if (st.filter !== 'auto' || st.sketching || document.body.classList.contains('overlay')) return hide();
+        let h = null; try { h = pickAt(xy[0], xy[1]); } catch (e0) { h = null; }
+        const k = h && (h.kind === 'vertex' ? 'Vertex' : h.kind === 'edge' ? 'Edge' : h.kind === 'face' ? 'Face  ·  double-click: body' : ''); if (!k) return hide();
+        if (k !== last) { tag.textContent = k; last = k; } tag.style.left = Math.round(xy[2]) + 'px'; tag.style.top = Math.round(xy[3]) + 'px'; if (tag.style.display === 'none') tag.style.display = 'block';
+      });
+    });
+    cv.addEventListener('pointerleave', hide); cv.addEventListener('pointerdown', hide);
+  })();
   document.querySelectorAll('#segFrame button').forEach(b => b.onclick = () => { st.frame = b.dataset.v; segSet('#segFrame', st.frame); refreshPanels(); redraw(); });
   document.querySelectorAll('#segPull button').forEach(b => b.onclick = () => { st.pull = b.dataset.v; segSet('#segPull', st.pull); redraw(); });
   function setFilter(f) { st.filter = f; segSet('#segFilter', f); if (st.sel && f !== 'auto' && st.sel.type !== f) { st.sel = null; refreshPanels(); } redraw(); }
@@ -59656,13 +59674,14 @@ CAD.featExt.loftRail=function(f,st,h){const p=f.params,r=F.railEval(st,f,p),pts=
       var q = R.project(L[i].p, M); if (!(q[3] > 0) || q[0] < -20 || q[1] < -20 || q[0] > W + 20 || q[1] > H + 20) continue;
       var el = pool[n]; if (!el) { el = document.createElement('span'); layer.appendChild(el); pool[n] = el; }
       if (el.textContent !== L[i].t) el.textContent = L[i].t; var cn = L[i].c || ''; if (el.className !== cn) el.className = cn;
-      el.dataset.k = L[i].k || ''; el.title = L[i].k ? 'Click to hide ' + L[i].t : '';
-      el.style.left = q[0].toFixed(1) + 'px'; el.style.top = q[1].toFixed(1) + 'px'; el.style.display = ''; n++;
+      var lx = q[0].toFixed(1) + 'px', bs = q[1].toFixed(1) + 'px'; if (el.style.left !== lx) el.style.left = lx;
+      if (el._bs !== bs) { el._bs = bs; el.style.top = bs; }                  // the de-clutter pass owns the nudged top: only a real move of the anchor rewrites it (rewriting it every frame made the chips flicker)
+      if (el.style.display) el.style.display = ''; n++;
     }
-    for (var k = n; k < pool.length; k++) pool[k].style.display = 'none';
+    for (var k = n; k < pool.length; k++) if (pool[k].style.display !== 'none') pool[k].style.display = 'none';
   };
   var st0 = document.createElement('style');
-  st0.textContent = '#aakLn span[data-k]:not([data-k=""]){pointer-events:auto;cursor:pointer}#aakLn span[data-k]:not([data-k=""]):hover{background:#ff8a3d;color:#1a1208}' +
+  st0.textContent = '#aakLn span{pointer-events:none!important}' +
     '#aakNP{position:absolute;left:calc(50% - 210px);bottom:58px;z-index:60;width:420px;max-width:92%;max-height:62%;overflow:auto;background:var(--panel,#161b24);color:var(--txt,#dfe6f3);border:1px solid var(--line,#2c3649);border-radius:10px;padding:8px;box-shadow:0 12px 30px #000a;font:12px system-ui,sans-serif}' +
     '#aakNP h4{margin:8px 2px 4px;font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--mut,#8fa2c0)}#aakNP .r{display:flex;flex-wrap:wrap;gap:4px}' +
     '#aakNP button{background:#11161f;border:1px solid var(--line,#2c3649);color:inherit;border-radius:6px;padding:3px 7px;cursor:pointer;font:inherit}#aakNP button:hover{border-color:#ff8a3d}' +
