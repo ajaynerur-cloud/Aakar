@@ -5,6 +5,7 @@ let p = 0, f = 0; const T = (n, ok, d) => { ok ? p++ : f++; console.log((ok ? 'o
 const run = (n, fn) => { try { fn(); } catch (e) { T(n, false, 'threw: ' + e.message); } };
 const thr = (fn) => { try { fn(); return false; } catch (e) { return e.message; } };
 const near = (a, b, t) => Math.abs(a - b) < (t || 1e-9), nv = (a, b, t) => a.every((x, i) => near(x, b[i], t));
+const ap = (R, p) => [R[0] * p[0] + R[1] * p[1] + R[2] * p[2], R[3] * p[0] + R[4] * p[1] + R[5] * p[2], R[6] * p[0] + R[7] * p[1] + R[8] * p[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const ctr = (h) => { const b = K.bbox(h); return [0, 1, 2].map((i) => (b.min[i] + b.max[i]) / 2); };
 run('revolute', () => {
   const bar = K.translate(K.box(40, 10, 10), [0, -5, -5]), j = { type: 'revolute', o: [0, 0, 0], axis: [0, 0, 1], min: -90, max: 180 };
@@ -35,6 +36,23 @@ run('mate with gap and spin', () => {
   const sp = K.mate(a, b, { angle: 90 }), ms = K.transform(bx, sp.R, sp.t), c = ctr(ms); T('spin keeps the connector on the target axis', near(c[0], 30, 1e-6) && near(c[1], 0, 1e-6), JSON.stringify(c));
   T('spin preserves volume', near(K.volume(ms), 1000, 1e-6));
   const side = K.mate({ o: [10, 5, 5], z: [1, 0, 0] }, { o: [0, 0, 0], z: [0, 0, 1] }, {}), mside = K.transform(bx, side.R, side.t); T('side face onto a floor: body rests on it (z 0..10)', near(K.bbox(mside).min[2], 0, 1e-9) && near(K.bbox(mside).max[2], 10, 1e-9), JSON.stringify(K.bbox(mside)));
+});
+run('closed loop (four-bar)', () => {
+  // ground pivots A(0,0) and D(40,0); crank AB = 10, coupler BC = 35, rocker DC = 30; home pose: crank along +x
+  const A = [0, 0, 0], D = [40, 0, 0], B0 = [10, 0, 0], C0 = [40 - 0, 30, 0];   // home: crank at 0 deg, coupler B0->C0, rocker D->C0 (vertical)
+  const bc = Math.hypot(C0[0] - B0[0], C0[1] - B0[1]); const z = [0, 0, 1];
+  const joints = [{ type: 'revolute', o: A, axis: z }, { type: 'revolute', o: B0, axis: z }, { type: 'revolute', o: C0, axis: z }];
+  const loop = { markers: [D, [40, 0, 1]], targets: [D, [40, 0, 1]] };
+  const r = K.solveLoop(joints, loop, [0, 0, 0], { fixed: { 0: 0 } }); T('home pose already closes the loop', r.converged && r.residual < 1e-9, 'res ' + r.residual);
+  const s = K.driveLoop(joints, loop, 0, { from: 0, to: 60, steps: 12, q0: [0, 0, 0] });
+  T('all 13 crank positions solved', s.every((x) => x.converged), s.filter((x) => !x.converged).map((x) => x.driven).join(','));
+  const last = s[s.length - 1], P = last.poses, Bp = ap(P[1].R, [0, 0, 0]), Cb = add(ap(P[1].R, C0), P[1].t);
+  const Bw = add(ap(P[0].R, B0), P[0].t), Cw = add(ap(P[2].R, C0), P[2].t);
+  T('crank length kept', near(Math.hypot(Bw[0] - A[0], Bw[1] - A[1]), 10, 1e-6)); T('coupler length kept (B to C = ' + bc.toFixed(4) + ')', near(Math.hypot(Cw[0] - Bw[0], Cw[1] - Bw[1]), bc, 1e-6), JSON.stringify(Cw));
+  T('rocker length kept (D to C = 30)', near(Math.hypot(Cw[0] - D[0], Cw[1] - D[1]), 30, 1e-6));
+  T('rocker angle responds to the crank', Math.abs(last.q[2]) > 1, 'rocker ' + last.q[2].toFixed(3) + ' deg');
+  const bad = K.solveLoop(joints, { markers: loop.markers, targets: [[200, 0, 0], [200, 0, 1]] }, [0, 0, 0], { fixed: { 0: 10 } }); T('unreachable closure (pivot 160 mm too far) reported as not converged', !bad.converged);
+  const lim = K.solveLoop(joints.map((j, i) => i === 2 ? Object.assign({}, j, { min: -1, max: 1 }) : j), loop, [0, 0, 0], { fixed: { 0: 40 } }); T('rocker limit violation is reported', lim.limits.length === 1 && lim.limits[0].joint === 2, JSON.stringify(lim.limits));
 });
 run('motion study', () => {
   const wall = K.translate(K.box(5, 40, 20), [30, -20, -10]), arm = K.translate(K.box(25, 6, 6), [0, -3, -3]), j = { type: 'revolute', o: [0, 0, 0], axis: [0, 0, 1], min: -90, max: 90 };
