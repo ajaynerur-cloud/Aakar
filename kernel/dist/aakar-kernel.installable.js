@@ -4190,7 +4190,7 @@ G.AakarKernel = AK;
   // (a plane, exact), then the cap between that plane and the cone is added back (convex), or the flat fill is made and the cap is taken out of it (concave). The tool is
   // extended past the edge ends and trimmed by the body itself, so edges that end at slanted faces work. A middle radius gives two cones.
   // circumferential facets of the rolling-ball cone: only a small arc of it is used, so it is tessellated finely (several counts are tried: the boolean can be unlucky with one)
-  const filletVariableExact = (h, spec, r0, r1, opts, SEGS) => {
+  const filletVariableExact = (h, spec, r0, r1, opts, SEGS, clip) => {
     opts = opts || {}; need(spec && spec.p0 && spec.p1 && spec.nA && spec.nB, 'needs { p0, p1, nA, nB }'); need(r0 > 0 && r1 > 0, 'radii must be positive');
     const P0 = spec.p0, P1 = spec.p1, ed = sub(P1, P0), L = len(ed), dn = mul(ed, 1 / L), nA = unit(spec.nA), nB = unit(spec.nB), dg = diag(h), HS = K._hs; need(HS, 'kernel features missing');
     need(Math.abs(dot(nA, nB)) < 1 - 1e-4, 'the faces are parallel'); let concave = spec.concave;
@@ -4251,10 +4251,18 @@ G.AakarKernel = AK;
       caps.push(cap);
     }
     let seg = caps[0]; for (let k = 1; k < caps.length; k++) seg = K.fuse(seg, caps[k]);
-    const F0 = K.faceLoops(h).length; let node;
-    if (!concave) node = K.fuse(K.cut(h, Tri0), K.common(seg, h)); else node = K.cut(K.fuse(h, endHS(Tri0)), seg);
+    const F0 = K.faceLoops(h).length; let node, Tri0u = Tri0;
+    if (clip) { const ce = (opts.clipEps === undefined ? 1e-4 : opts.clipEps) * dg, slab = (x) => K.common(K.common(x, HS(h, sub(P0, mul(dn, ce)), dn, +1)), HS(h, add(P1, mul(dn, ce)), dn, -1)); Tri0u = slab(Tri0); seg = slab(seg); }   // edge ends at a slanted/other face: the round stops at the edge's own end planes
+    if (!concave) node = K.fuse(K.cut(h, Tri0u), K.common(seg, h)); else node = K.cut(K.fuse(h, endHS(Tri0u)), seg);
     node = healSlivers(node); const v0 = K.volume(h), v1 = K.volume(node); need(concave ? v1 > v0 : v1 < v0, 'the rounding changed nothing'); need(K.validate(node).ok, 'the rounded body failed validation');
-    const F1 = K.faceLoops(node); need(F1.length === F0 + np, 'the round changes more than the edge (the edge ends inside another face, or the radius is too large for the faces)');
+    const F1 = K.faceLoops(node); {
+      let okTopo = F1.length === F0 + np;
+      if (!okTopo && clip && F1.length <= F0 + np + 2) {   // end walls are legitimate where the edge stops at a slanted face: then trust the volume instead of the face count
+        let est = 0; for (let k = 0; k < np; k++) est += (rad[k] * rad[k] + rad[k] * rad[k + 1] + rad[k + 1] * rad[k + 1]) / 3 * (kn[k + 1] - kn[k]);
+        est *= L * (1 / Math.tan(gam / 2) - (Math.PI - gam) / 2); okTopo = Math.abs(Math.abs(v1 - v0) - est) <= 0.02 * est;
+      }
+      need(okTopo, 'the round changes more than the edge (the edge ends inside another face, or the radius is too large for the faces)');
+    }
     const rk = F1.filter((f) => f.kind === 'cone' || f.kind === 'cylinder').length; need(rk >= np, 'the rolled surface was not created');
     node.__vfillet = { exact: true, approx: false, pieces: np, concave, surface: Math.abs(slope(0)) * L < 1e-9 * rmax ? 'cylinder' : 'cone' };
     return node;
@@ -4263,7 +4271,7 @@ G.AakarKernel = AK;
    *  if that (or anything else) fails, the faceted construction is used and the node says so (__vfillet.approx = true, with the reason). */
   K.filletVariable = (h, spec, r0, r1, opts) => {
     let e0 = null;
-    for (const sg of [160, 144, 176, 128, 112, 0]) { try { return filletVariableExact(h, spec, r0, r1, opts, sg); } catch (e) { if (!e0) e0 = e; if (/parallel|positive|needs \{|too sharp|too flat|kernel features|changes too fast|reaches zero|not a plain edge|convex/i.test(String(e.message))) break; } }
+    for (const [sg, cl] of [[160, false], [144, false], [176, false], [128, false], [112, false], [0, false], [160, true], [144, true], [176, true], [128, true]]) { try { return filletVariableExact(h, spec, r0, r1, opts, sg, cl); } catch (e) { if (!e0) e0 = e; if (/parallel|positive|needs \{|too sharp|too flat|kernel features|changes too fast|reaches zero|not a plain edge|convex/i.test(String(e.message))) break; } }
     { const e = e0;
       if (opts && opts.exactOnly) throw e;
       let n; try { n = K.filletVariableFaceted(h, spec, r0, r1, opts); } catch (e2) { throw e; }
