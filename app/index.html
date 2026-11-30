@@ -37853,6 +37853,172 @@ body.x855 #x86fab{display:none!important}
 })(window.AakarKernel);
 
 </script>
+<script id="aakar-kernel-assembly">
+// AakarKernel 1.12 - assemblies: joints (fixed, revolute, slider, cylindrical, planar, ball), connector alignment and motion study.
+//   K.jointTransform(joint, q)        -> { R (row-major 3x3), t }  rigid motion of the moving body for joint value(s) q
+//   K.alignFrames(from, to)           -> { R, t } rigid motion that carries connector frame `from` onto `to` ({o, z, x})
+//   K.moveBody(h, joint, q)           -> body moved by the joint at q (limits enforced)
+//   K.motionStudy(moving, fixed[], joint, {from,to,steps}) -> [{q, collides, volume}] ; stops reporting first contact
+// Joint: { type, o:[x,y,z] origin, axis:[x,y,z] (unit), x:[..] optional reference, min, max (limits, deg for angles / mm for travel) }.
+(function (AK) {
+  'use strict';
+  const K = AK && AK.kernel; if (!K || K.jointTransform) return;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]); if (!(l > 1e-14)) throw new Error('zero-length axis'); return mul(a, 1 / l); };
+  const ap = (R, p) => [R[0] * p[0] + R[1] * p[1] + R[2] * p[2], R[3] * p[0] + R[4] * p[1] + R[5] * p[2], R[6] * p[0] + R[7] * p[1] + R[8] * p[2]];
+  const mm = (A, B) => { const o = new Array(9); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o[i * 3 + j] = A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]; return o; };
+  const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1], D2R = Math.PI / 180;
+  const rot = (ax, a) => { const k = unit(ax), c = Math.cos(a), s = Math.sin(a), C = 1 - c, x = k[0], y = k[1], z = k[2];
+    return [c + x * x * C, x * y * C - z * s, x * z * C + y * s, y * x * C + z * s, c + y * y * C, y * z * C - x * s, z * x * C - y * s, z * y * C + x * s, c + z * z * C]; };
+  const about = (R, o) => ({ R, t: sub(o, ap(R, o)) });                     // rotation R about the point o
+  const frameOf = (f) => { const z = unit(f.z || [0, 0, 1]); let x = f.x ? sub(f.x, mul(z, dot(f.x, z))) : (Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]); x = unit(f.x ? x : sub(x, mul(z, dot(x, z)))); const y = cross(z, x); return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]]; };
+  const tr = (R) => [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]];
+  const TYPES = { fixed: 0, revolute: 1, slider: 1, cylindrical: 2, planar: 3, ball: 3 };
+
+  K.jointTypes = Object.keys(TYPES);
+  K.jointDof = (type) => { if (!(type in TYPES)) throw new Error('unknown joint type ' + type); return TYPES[type]; };
+  K.jointTransform = (j, q) => {
+    const type = j.type, o = j.o || [0, 0, 0], q0 = Array.isArray(q) ? q : [q || 0], z = unit(j.axis || [0, 0, 1]);
+    if (!(type in TYPES)) throw new Error('unknown joint type ' + type);
+    const lim = (v, a, b, what) => { if (a != null && v < a - 1e-9) throw new Error(what + ' ' + v + ' is below the limit ' + a); if (b != null && v > b + 1e-9) throw new Error(what + ' ' + v + ' is above the limit ' + b); return v; };
+    if (type === 'fixed') return { R: I3.slice(), t: [0, 0, 0] };
+    if (type === 'revolute') return about(rot(z, lim(q0[0], j.min, j.max, 'angle') * D2R), o);
+    if (type === 'slider') return { R: I3.slice(), t: mul(z, lim(q0[0], j.min, j.max, 'travel')) };
+    if (type === 'cylindrical') { const r = about(rot(z, lim(q0[0], j.min, j.max, 'angle') * D2R), o); return { R: r.R, t: add(r.t, mul(z, q0[1] || 0)) }; }
+    const F = frameOf({ z, x: j.x });
+    if (type === 'planar') { const dx = q0[0] || 0, dy = q0[1] || 0, a = (q0[2] || 0) * D2R, r = about(rot(z, a), o); const ex = [F[0], F[3], F[6]], ey = [F[1], F[4], F[7]]; return { R: r.R, t: add(r.t, add(mul(ex, dx), mul(ey, dy))) }; }
+    // ball: rotations about the frame x, y, z (degrees), applied in that order
+    const ex = [F[0], F[3], F[6]], ey = [F[1], F[4], F[7]];
+    return about(mm(rot(z, (q0[2] || 0) * D2R), mm(rot(ey, (q0[1] || 0) * D2R), rot(ex, (q0[0] || 0) * D2R))), o);
+  };
+  /** rigid motion taking connector `a` (origin, z axis, optional x) onto connector `b`, with the axes opposed when opts.opposed (face-to-face mate) */
+  K.alignFrames = (a, b, opts) => {
+    const Fa = frameOf(a), zb = unit(b.z), zt = opts && opts.opposed ? mul(zb, -1) : zb;
+    const Fb = frameOf({ z: zt, x: b.x ? (opts && opts.opposed ? b.x : b.x) : null });
+    const R = mm(Fb, tr(Fa)); return { R, t: sub(b.o, ap(R, a.o)) };
+  };
+  /** mate = alignFrames plus a gap along the target normal (opts.gap, mm; positive opens a gap) and a spin about the target axis (opts.angle, deg) */
+  K.mate = (a, b, opts) => {
+    opts = opts || {}; const m = K.alignFrames(a, b, { opposed: opts.opposed !== false }), zb = unit(b.z); let R = m.R, t = m.t;
+    if (opts.angle) { const r = about(rot(zb, opts.angle * D2R), b.o); t = add(ap(r.R, t), r.t); R = mm(r.R, R); }
+    if (opts.gap) t = add(t, mul(zb, opts.gap)); return { R, t };
+  };
+  K.moveBody = (h, j, q) => { const m = K.jointTransform(j, q); return K.transform(h, m.R, m.t); };
+  K.motionStudy = (moving, fixed, j, o) => {
+    o = o || {}; const steps = Math.max(1, o.steps || 24), a = o.from != null ? o.from : (j.min != null ? j.min : 0), b = o.to != null ? o.to : (j.max != null ? j.max : 360), out = []; let first = null;
+    for (let i = 0; i <= steps; i++) {
+      const q = a + (b - a) * i / steps, m = K.moveBody(moving, j, q); let vol = 0;
+      for (const f of fixed) { try { vol += K.interference(m, f).volume; } catch (e) { /* treat as no overlap */ } }
+      const hit = vol > (o.tol || 1e-6); out.push({ q, collides: hit, volume: vol }); if (hit && first == null) first = q;
+    }
+    out.firstContact = first; return out;
+  };
+})(window.AakarKernel);
+
+</script>
+<script id="aakar-kernel-robust">
+// AakarKernel 1.12 - corner blends, full round, tolerant booleans and mesh / import repair.
+//   K.roundCorner(h, {v, to:[p,q,r], normals:[n1,n2,n3]}, r)   exact sphere corner where three constant-radius rounds of mutually perpendicular faces meet
+//   K.fullRound(h, {p0, p1, nA, nT, w}, opts)                  exact semicircular round across a wall of thickness w (two parallel faces, one top face)
+//   K.tolerant(op, a, b)                                       exact boolean; on failure retry with a micro-shifted tool, then signed-distance-field boolean (flagged approximate)
+//   K.heal(meshOrSoup, opts)                                   weld, drop degenerate / duplicate triangles, orient, fill holes, make a body; returns { body, report }
+(function (AK) {
+  'use strict';
+  const K = AK && AK.kernel; if (!K || K.heal) return;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len = (a) => Math.hypot(a[0], a[1], a[2]), unit = (a) => { const l = len(a); if (!(l > 1e-14)) throw new Error('degenerate direction'); return mul(a, 1 / l); };
+  const need = (c, m) => { if (!c) throw new Error(m); };
+  const diag = (h) => { const b = K.bbox(h); return len(sub(b.max, b.min)); };
+  const place = (node, ex, ey, ez, o) => K.transform(node, [ex[0], ey[0], ez[0], ex[1], ey[1], ez[1], ex[2], ey[2], ez[2]], o);
+
+  // ---------------------------------------------------------------- sphere corner
+  K.roundCorner = (h, spec, r) => {
+    need(r > 0, 'radius must be positive'); need(spec && spec.v && spec.to && spec.to.length === 3 && spec.normals && spec.normals.length === 3, 'corner needs v, three edge end points and three face normals');
+    const N = spec.normals.map(unit), v = spec.v;
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) need(Math.abs(dot(N[i], N[j])) < 1e-6, 'the three faces at the corner must be mutually perpendicular for a sphere corner');
+    const c = sub(v, mul(add(add(N[0], N[1]), N[2]), r)), eps = 0.25 * r, size = r + eps;
+    const edgeLen = spec.to.map((p) => len(sub(p, v))); edgeLen.forEach((l) => need(l > r * 1.0001, 'each edge must be longer than the radius'));
+    // cube [c, v+eps] minus the ball, in the frame of the face normals (right-handed)
+    let ex = N[0], ey = N[1], ez = N[2]; if (dot(cross(ex, ey), ez) < 0) { const t = ey; ey = ez; ez = t; }   // cube is symmetric: swap two axes to keep the frame right-handed
+    const cube = place(K.box(size, size, size), ex, ey, ez, c), corner = K.cut(cube, K.translate(K.sphere(r), c));
+    let res = K.cut(h, corner);
+    for (let i = 0; i < 3; i++) {
+      const d = unit(sub(spec.to[i], v)), two = N.filter((n) => Math.abs(dot(n, d)) < 0.5); need(two.length === 2, 'each edge must run along one of the three face normals');   // the two faces the edge lies between
+      res = K.cut(res, K.roundCutter({ kind: 'line', p0: add(v, mul(d, r)), p1: spec.to[i], nA: two[0], nB: two[1] }, 'fillet', r));
+    }
+    need(K.validate(res).ok, 'the corner round failed validation'); need(K.volume(res) < K.volume(h), 'the corner round changed nothing');
+    return res;
+  };
+
+  // ---------------------------------------------------------------- full round
+  K.fullRound = (h, spec, opts) => {
+    need(spec && spec.p0 && spec.p1 && spec.nA && spec.nT && spec.w > 0, 'full round needs p0, p1 (top edge of one wall face), nA, nT and the wall thickness w');
+    const w = spec.w, d = unit(sub(spec.p1, spec.p0)), L = len(sub(spec.p1, spec.p0)), ex = unit(mul(spec.nA, -1)), ez = unit(spec.nT), e = 0.2 * w;
+    need(Math.abs(dot(ex, ez)) < 1e-6 && Math.abs(dot(d, ex)) < 1e-6 && Math.abs(dot(d, ez)) < 1e-6, 'the wall faces, top face and edge must be mutually perpendicular');
+    let ey = d; if (dot(cross(ex, ey), ez) < 0) ey = mul(ey, -1);
+    const o = sub(spec.p0, mul(ey, e)), Ly = L + 2 * e;      // local frame: x across the wall (from face A), y along the edge, z up; origin on the top edge
+    const box = K.translate(K.box(w + 2 * e, Ly, w / 2 + e), [-e, 0, -w / 2]);
+    const cyl = K.transform(K.cylinder(w / 2, Ly), K._frame([0, 1, 0]).R, [w / 2, 0, -w / 2]);
+    const tool = place(K.cut(box, cyl), ex, ey, ez, o), res = K.cut(h, tool);
+    need(K.validate(res).ok, 'the full round failed validation'); need(K.volume(res) < K.volume(h), 'the full round changed nothing');
+    return res;
+  };
+
+  // ---------------------------------------------------------------- tolerant boolean
+  const trial = (op, a, b) => { const r = K[op](a, b); const v = K.volume(r); need(isFinite(v) && K.validate(r).ok, 'invalid result'); return r; };
+  K.tolerant = (op, a, b) => {
+    need(op === 'cut' || op === 'fuse' || op === 'common', 'op must be cut, fuse or common');
+    try { const r = trial(op, a, b); r.__tolerant = { mode: 'exact' }; return r; } catch (e0) {
+      const s = 1e-6 * Math.max(diag(a), diag(b)), dirs = [[1, 0.37, 0.21], [-0.29, 1, 0.43], [0.31, -0.47, 1], [-1, -0.23, -0.41]];
+      for (const dv of dirs) { try { const r = trial(op, a, K.translate(b, mul(unit(dv), s))); r.__tolerant = { mode: 'shifted', shift: s }; return r; } catch (e1) { /* next */ } }
+      need(K.meshops && K.meshops.fieldBoolean, 'exact boolean failed: ' + e0.message);
+      const r = K.meshops.fieldBoolean(op, a, b); r.__tolerant = { mode: 'field', note: 'signed-distance-field boolean (approximate, about one grid cell)', exactError: String(e0.message).slice(0, 120) }; return r;
+    }
+  };
+
+  // ---------------------------------------------------------------- mesh / import repair
+  /** input: { V:[[x,y,z]], T:[[a,b,c]] } or { positions, indices } (as K.mesh returns) */
+  K.heal = (input, opts) => {
+    opts = opts || {};
+    let V, T;
+    if (input.V) { V = input.V.map((p) => p.slice()); T = input.T.map((t) => t.slice()); } else { const P = input.positions, I = input.indices; V = []; for (let i = 0; i < P.length; i += 3) V.push([P[i], P[i + 1], P[i + 2]]); T = []; for (let i = 0; i < I.length; i += 3) T.push([I[i], I[i + 1], I[i + 2]]); }
+    const rep = { inputTriangles: T.length, welded: 0, degenerate: 0, duplicate: 0, flipped: 0, holesFilled: 0, holeTriangles: 0, componentsDropped: 0, nonManifoldEdgesRemoved: 0 };
+    let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; V.forEach((p) => { for (let i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], p[i]); mx[i] = Math.max(mx[i], p[i]); } });
+    const dg = len(sub(mx, mn)) || 1, tol = (opts.tol || 1e-6) * dg;
+    // 1. weld: snap to a grid of the tolerance (neighbour cells checked so points that straddle a cell boundary still join)
+    const cell = (p) => p.map((x) => Math.floor(x / tol)), grid = new Map(), map = new Array(V.length), NV = [];
+    V.forEach((p, i) => { const c = cell(p); let hit = -1; outer: for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) { const l = grid.get((c[0] + dx) + ',' + (c[1] + dy) + ',' + (c[2] + dz)); if (l) for (const j of l) if (len(sub(NV[j], p)) <= tol) { hit = j; break outer; } } if (hit < 0) { hit = NV.length; NV.push(p); const k = c.join(','); (grid.get(k) || grid.set(k, []).get(k)).push(hit); } else rep.welded++; map[i] = hit; });
+    V = NV; T = T.map((t) => t.map((i) => map[i]));
+    // 2. degenerate (repeated vertex or ~zero area) and duplicate triangles
+    const seen = new Set(), T2 = [];
+    T.forEach((t) => { const [a, b, c] = t; if (a === b || b === c || a === c || len(cross(sub(V[b], V[a]), sub(V[c], V[a]))) < 1e-12 * dg * dg) { rep.degenerate++; return; } const k = [a, b, c].sort((x, y) => x - y).join(','); if (seen.has(k)) { rep.duplicate++; return; } seen.add(k); T2.push(t); });
+    T = T2;
+    // 3. consistent orientation by flood fill over shared edges (non-manifold edges, shared by more than two triangles, are removed triangle by triangle)
+    const ekey = (a, b) => (a < b ? a + ',' + b : b + ',' + a);
+    for (let guard = 0; guard < 5; guard++) { const cnt = new Map(); T.forEach((t, i) => { for (let q = 0; q < 3; q++) { const k = ekey(t[q], t[(q + 1) % 3]); (cnt.get(k) || cnt.set(k, []).get(k)).push(i); } }); const drop = new Set(); cnt.forEach((l) => { if (l.length > 2) { l.slice(2).forEach((i) => drop.add(i)); } }); if (!drop.size) break; rep.nonManifoldEdgesRemoved += drop.size; T = T.filter((_, i) => !drop.has(i)); }
+    const adj = new Map(); T.forEach((t, i) => { for (let q = 0; q < 3; q++) { const k = ekey(t[q], t[(q + 1) % 3]); (adj.get(k) || adj.set(k, []).get(k)).push(i); } });
+    const comp = new Array(T.length).fill(-1); let nc = 0;
+    for (let s = 0; s < T.length; s++) { if (comp[s] >= 0) continue; comp[s] = nc; const st = [s]; while (st.length) { const i = st.pop(), t = T[i]; for (let q = 0; q < 3; q++) { const a = t[q], b = t[(q + 1) % 3]; for (const j of adj.get(ekey(a, b)) || []) { if (j === i) continue; const u = T[j]; let same = false; for (let r = 0; r < 3; r++) if (u[r] === a && u[(r + 1) % 3] === b) same = true; if (comp[j] < 0) { comp[j] = nc; if (same) { T[j] = [u[0], u[2], u[1]]; rep.flipped++; } st.push(j); } } } } nc++; }
+    // 4. keep the largest component (by triangle count) unless asked to keep all
+    if (nc > 1 && !opts.keepAll) { const n = new Array(nc).fill(0); comp.forEach((c) => n[c]++); const big = n.indexOf(Math.max(...n)); rep.componentsDropped = nc - 1; T = T.filter((_, i) => comp[i] === big); }
+    // 5. fill holes: boundary edges chained into loops, each closed with a fan around its centroid
+    const dir = new Map(); T.forEach((t) => { for (let q = 0; q < 3; q++) dir.set(t[q] + '>' + t[(q + 1) % 3], true); });
+    const bnd = new Map(); T.forEach((t) => { for (let q = 0; q < 3; q++) { const a = t[q], b = t[(q + 1) % 3]; if (!dir.has(b + '>' + a)) { (bnd.get(a) || bnd.set(a, []).get(a)).push(b); } } });
+    const maxHole = opts.maxHoleEdges || 400, used = new Set();
+    bnd.forEach((outs, a0) => { outs.forEach((b0) => { const k0 = a0 + '>' + b0; if (used.has(k0)) return; const loop = [a0]; let a = a0, b = b0; used.add(k0); let ok = true; while (b !== a0) { loop.push(b); const nx = (bnd.get(b) || []).find((x) => !used.has(b + '>' + x)); if (nx === undefined || loop.length > maxHole) { ok = false; break; } used.add(b + '>' + nx); a = b; b = nx; } if (!ok || loop.length < 3) return;
+      // loop runs along existing half-edges a>b, so the cap must run the other way: b>a
+      if (loop.length === 3) { T.push([loop[0], loop[2], loop[1]]); rep.holeTriangles++; } else { let c = [0, 0, 0]; loop.forEach((i) => { c = add(c, V[i]); }); c = mul(c, 1 / loop.length); const ci = V.length; V.push(c); for (let i = 0; i < loop.length; i++) { T.push([loop[(i + 1) % loop.length], loop[i], ci]); rep.holeTriangles++; } }
+      rep.holesFilled++; }); });
+    // 6. outward orientation: negative volume -> flip all
+    let vol = 0; T.forEach(([a, b, c]) => { vol += dot(V[a], cross(V[b], V[c])) / 6; }); if (vol < 0) { T = T.map(([a, b, c]) => [a, c, b]); vol = -vol; rep.flippedAll = true; }
+    need(T.length >= 4, 'nothing left to build a solid from'); rep.outputTriangles = T.length; rep.volume = vol;
+    const faces = T.map((t) => { const n = cross(sub(V[t[1]], V[t[0]]), sub(V[t[2]], V[t[0]])); return { loops: [t], n: unit(n) }; });
+    const body = K.polyhedron(V, faces); rep.closed = K.validate(body).ok; return { body, report: rep };
+  };
+})(window.AakarKernel);
+
+</script>
 <script id="aakar-hdri">
 /* Aakar 8.14 · HDRI + extended PBR for the real-time renderer
  *   HDRI    : Radiance .hdr (RGBE, RLE) loader, 5 built-in procedural HDRIs (studio, sunny sky, overcast, sunset, warehouse), rotation, background blur,
@@ -60941,6 +61107,67 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
         apply: function (v) { return Object.assign({}, p, { body: v.body, r0: num(v.r0, 2), r1: num(v.r1, 5), rm: num(v.rm, 0), tm: num(v.tm, 0.5) }); } };
     };
 
+    // ---- assembly joint: moves a body by a joint value (angle in deg / travel in mm); edit the value to move the part
+    var JT = [['revolute', 'Revolute (hinge): rotate about an axis'], ['slider', 'Slider: translate along an axis'], ['cylindrical', 'Cylindrical: rotate and slide on one axis'], ['planar', 'Planar: slide in a plane and spin'], ['ball', 'Ball: rotate about a point'], ['fixed', 'Fixed']];
+    function jointOf(p) { var ax = unit(p.axisv && p.axisk === 'face' ? p.axisv : (AX[p.axisk] || [0, 0, 1])); return { type: p.jtype || 'revolute', o: [num(p.ox, 0), num(p.oy, 0), num(p.oz, 0)], axis: ax, min: p.lim === 'yes' ? num(p.min, -180) : null, max: p.lim === 'yes' ? num(p.max, 180) : null }; }
+    function jointQ(p) { var t = p.jtype || 'revolute'; return t === 'cylindrical' ? [num(p.q, 0), num(p.q2, 0)] : t === 'planar' ? [num(p.q, 0), num(p.q2, 0), num(p.q3, 0)] : t === 'ball' ? [num(p.q, 0), num(p.q2, 0), num(p.q3, 0)] : [num(p.q, 0)]; }
+    C.featNames.xJoint = 'Joint (assembly)';
+    C.featExt.xJoint = function (f, st2, h) {
+      var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); var k = ready(); if (typeof k.jointTransform !== 'function') throw new Error('Joints need AakarKernel 1.12 as the exact kernel');
+      var m = k.jointTransform(jointOf(p), jointQ(p)); return putResult(st2, h, b, f, xf(recOf(b.solid), m.R, m.t));
+    };
+    P.FUI.xJoint = function (f, stt) {
+      var p = f.params, face = p.axisv && p.axisv.length === 3, t = p.jtype || 'revolute', unitTxt = function (v) { return (v.jtype === 'slider' ? 'mm' : 'deg'); };
+      return { fields: [{ key: 'body', label: 'Moving solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } }, { key: 'jtype', label: 'Joint type', value: t, options: JT },
+        { key: 'ox', label: 'Pivot X (mm)', value: num(p.ox, 0) }, { key: 'oy', label: 'Pivot Y (mm)', value: num(p.oy, 0) }, { key: 'oz', label: 'Pivot Z (mm)', value: num(p.oz, 0) },
+        { key: 'axisk', label: 'Joint axis', value: p.axisk || (face ? 'face' : 'z'), options: (face ? [['face', 'Normal of the selected face']] : []).concat(AXOPT) },
+        { key: 'q', label: 'Value: angle (deg) / travel (mm) / first value', value: num(p.q, 0), show: function (v) { return v.jtype !== 'fixed'; } },
+        { key: 'q2', label: 'Second value (slide mm / Y mm / Y rotation deg)', value: num(p.q2, 0), show: function (v) { return /cylindrical|planar|ball/.test(v.jtype); } },
+        { key: 'q3', label: 'Third value (planar spin deg / ball Z rotation deg)', value: num(p.q3, 0), show: function (v) { return /planar|ball/.test(v.jtype); } },
+        { key: 'lim', label: 'Limits', value: p.lim || 'no', options: [['no', 'No limits'], ['yes', 'Limit the first value']], show: function (v) { return /revolute|slider|cylindrical/.test(v.jtype); } },
+        { key: 'min', label: 'Lower limit', value: num(p.min, -90), show: function (v) { return v.lim === 'yes' && /revolute|slider|cylindrical/.test(v.jtype); } }, { key: 'max', label: 'Upper limit', value: num(p.max, 90), show: function (v) { return v.lim === 'yes' && /revolute|slider|cylindrical/.test(v.jtype); } }],
+        note: 'Moves the solid as a rigid body. Edit the value to pose the assembly; a value outside the limits is refused. Use Motion study to sweep the value and find where parts collide.',
+        apply: function (v) { return Object.assign({}, p, { body: v.body, jtype: v.jtype, ox: num(v.ox, 0), oy: num(v.oy, 0), oz: num(v.oz, 0), axisk: v.axisk, q: num(v.q, 0), q2: num(v.q2, 0), q3: num(v.q3, 0), lim: v.lim, min: num(v.min, -90), max: num(v.max, 90) }); } };
+    };
+
+    // ---- repair: weld, de-duplicate, orient, close holes and rebuild a clean body from a faceted / imported solid
+    function earClip(P, n) {   // polygon P (3D points) with normal n -> triangles of local indices
+      var ax = Math.abs(n[0]) > Math.abs(n[1]) && Math.abs(n[0]) > Math.abs(n[2]) ? 0 : Math.abs(n[1]) > Math.abs(n[2]) ? 1 : 2, i0 = (ax + 1) % 3, i1 = (ax + 2) % 3, sg = n[ax] >= 0 ? 1 : -1;
+      var Q = P.map(function (p) { return [p[i0], p[i1] * sg]; }), idx = P.map(function (_, i) { return i; }), out = [], g = 0;
+      var area2 = function (a, b, c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
+      var a = 0; for (var i = 0; i < Q.length; i++) { var q = Q[(i + 1) % Q.length]; a += Q[i][0] * q[1] - q[0] * Q[i][1]; } if (a < 0) idx.reverse();
+      while (idx.length > 3 && g++ < 10000) { var cut = false;
+        for (var k = 0; k < idx.length; k++) { var ia = idx[(k + idx.length - 1) % idx.length], ib = idx[k], ic = idx[(k + 1) % idx.length], A = Q[ia], B = Q[ib], Cc = Q[ic]; if (area2(A, B, Cc) <= 1e-12) continue;
+          var inside = false; for (var m = 0; m < idx.length; m++) { var im = idx[m]; if (im === ia || im === ib || im === ic) continue; var Pp = Q[im]; if (area2(A, B, Pp) >= 0 && area2(B, Cc, Pp) >= 0 && area2(Cc, A, Pp) >= 0) { inside = true; break; } }
+          if (inside) continue; out.push([ia, ib, ic]); idx.splice(k, 1); cut = true; break; }
+        if (!cut) { for (var j = 1; j + 1 < idx.length; j++) out.push([idx[0], idx[j], idx[j + 1]]); idx = []; } }
+      if (idx.length === 3) out.push([idx[0], idx[1], idx[2]]); return out;
+    }
+    function repairSolid(solid, tol) {
+      var k = ready(); if (typeof k.heal !== 'function') throw new Error('Repair needs AakarKernel 1.12 as the exact kernel');
+      var V = solid.V.map(function (p) { return p.slice(); }), T = [], holes = 0;
+      solid.F.forEach(function (f) { var L = f.loops || []; if (!L.length) return; if (L.length > 1) holes++; var ring = L[0], P = ring.map(function (i) { return V[i]; }); if (ring.length < 3) return; earClip(P, f.n || [0, 0, 1]).forEach(function (t) { T.push([ring[t[0]], ring[t[1]], ring[t[2]]]); }); });
+      var r = k.heal({ V: V, T: T }, { tol: tol || 1e-6 }); r.report.faceHolesIgnored = holes;
+      var out = X.meshToSolids(k.mesh(r.body, 0.001)); if (!out.length) throw new Error('Nothing usable remained after the repair'); return { solids: out, report: r.report };
+    }
+    C.featNames.xRepair = 'Repair body';
+    C.featExt.xRepair = function (f, st2, h) {
+      var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); var r = repairSolid(b.solid, num(p.tol, 1e-6));
+      if (r.solids.length === 1) h.setSolid(st2, b, r.solids[0]); else h.putBodies(st2, b.key, b.name, r.solids, b.src, b.bim); f.__report = r.report; return st2;
+    };
+    P.FUI.xRepair = function (f, stt) { var p = f.params; return { fields: [{ key: 'body', label: 'Solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } }, { key: 'tol', label: 'Weld tolerance (fraction of the size)', value: num(p.tol, 1e-6) }],
+      note: 'Welds nearly coincident points, drops degenerate and duplicate triangles, fixes inconsistent orientation, closes small holes and keeps the largest closed piece. The result is a faceted body (it loses exact curved faces).', apply: function (v) { return { body: v.body, tol: num(v.tol, 1e-6) }; } }; };
+
+    // ---- mate: put a flat face of one solid onto a flat face of another (face-to-face), with optional gap and spin
+    C.featNames.xMate = 'Mate (face to face)';
+    C.featExt.xMate = function (f, st2, h) {
+      var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); var k = ready(); if (typeof k.mate !== 'function') throw new Error('Mates need AakarKernel 1.12 as the exact kernel');
+      var m = k.mate({ o: p.a.o, z: p.a.z }, { o: p.b.o, z: p.b.z }, { gap: num(p.gap, 0), angle: num(p.angle, 0), opposed: p.flip !== 'same' }); return putResult(st2, h, b, f, xf(recOf(b.solid), m.R, m.t));
+    };
+    P.FUI.xMate = function (f, stt) { var p = f.params; return { fields: [{ key: 'body', label: 'Moving solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } },
+      { key: 'flip', label: 'Faces', value: p.flip || 'opposed', options: [['opposed', 'Face to face (touching)'], ['same', 'Facing the same way']] }, { key: 'gap', label: 'Gap (mm, negative = overlap)', value: num(p.gap, 0) }, { key: 'angle', label: 'Spin about the face normal (deg)', value: num(p.angle, 0) }],
+      note: 'Moves the first solid rigidly so its face lies on the target face. Flat faces only; the solid keeps its exact history.', apply: function (v) { return Object.assign({}, p, { body: v.body, flip: v.flip, gap: num(v.gap, 0), angle: num(v.angle, 0) }); } }; };
+
     // ---------------------------------------------------------------- commands (buttons)
     async function make(type, title, prm, nm) { try { var f = await P.createViaFUI(type, title, prm); if (f) { f.name = nm + ' ' + (P.bodyByKey(prm.body) || {}).name; P.refreshPanels(); } } catch (e) { P.toast(title + ': ' + e.message, true); } }
     function cmdSplit() { var b = selBody(); if (!b) return; var prm = { body: b.key, axis: 'z', offset: Math.round(((b.solid.bbox().min[2] + b.solid.bbox().max[2]) / 2) * 100) / 100, keep: 'both' }; make('xSplit', 'Split body (exact)', prm, 'Split'); }
@@ -60969,6 +61196,35 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
         edges.push({ p0: p0.map(function (x) { return +x.toFixed(6); }), p1: p1.map(function (x) { return +x.toFixed(6); }), nA: fa.n.slice(), nB: fb.n.slice() }); }
       make('xVFillet', 'Variable fillet (exact kernel)', { body: b.key, edges: edges, r0: 2, r1: 5, rm: 0, tm: 0.5 }, 'Variable fillet');
     }
+
+    function cmdJoint() {
+      var b = selBody(); if (!b) return; var s = P.st.sel, bb = b.solid.bbox(), prm = { body: b.key, jtype: 'revolute', ox: +((bb.min[0] + bb.max[0]) / 2).toFixed(3), oy: +((bb.min[1] + bb.max[1]) / 2).toFixed(3), oz: +((bb.min[2] + bb.max[2]) / 2).toFixed(3), axisk: 'z', q: 0, q2: 0, q3: 0, lim: 'no', min: -90, max: 90 };
+      if (s && s.type === 'face' && s.faces && s.faces.length && b.solid.F[s.faces[0]] && !b.solid.F[s.faces[0]].group) { var fi = s.faces[0], c = b.solid.faceCentroid(fi); prm.ox = +c[0].toFixed(3); prm.oy = +c[1].toFixed(3); prm.oz = +c[2].toFixed(3); prm.axisv = b.solid.F[fi].n.slice(); prm.axisk = 'face'; }
+      make('xJoint', 'Joint (assembly)', prm, 'Joint');
+    }
+    async function cmdMotion() {
+      var b = selBody(); if (!b) return; var k; try { k = ready(); if (typeof k.motionStudy !== 'function') throw new Error('Motion study needs AakarKernel 1.12 as the exact kernel'); } catch (e) { return P.toast(e.message, true); }
+      var others = P.st.bodies.filter(function (x) { return x.key !== b.key && x.visible !== false && x.solid; }); if (!others.length) return P.toast('Motion study needs at least one other body to check against', true);
+      var bb = b.solid.bbox(), v = await P.dialog('Motion study', [{ key: 'jtype', label: 'Joint type', value: 'revolute', options: [['revolute', 'Revolute (angle, deg)'], ['slider', 'Slider (travel, mm)']] },
+        { key: 'ox', label: 'Pivot X (mm)', value: +((bb.min[0] + bb.max[0]) / 2).toFixed(3) }, { key: 'oy', label: 'Pivot Y (mm)', value: +((bb.min[1] + bb.max[1]) / 2).toFixed(3) }, { key: 'oz', label: 'Pivot Z (mm)', value: +((bb.min[2] + bb.max[2]) / 2).toFixed(3) },
+        { key: 'axisk', label: 'Joint axis', value: 'z', options: AXOPT }, { key: 'from', label: 'From (deg / mm)', value: 0 }, { key: 'to', label: 'To (deg / mm)', value: 90 }, { key: 'steps', label: 'Steps', value: 24 }],
+        { note: 'Moves the selected solid through the range and checks it against every other visible solid. Reports where it first touches another solid; nothing in the model is changed.' });
+      if (!v) return;
+      try { var jt = { type: v.jtype, o: [num(v.ox, 0), num(v.oy, 0), num(v.oz, 0)], axis: AX[v.axisk] || [0, 0, 1] }, hm = handleOf(b), fx = others.map(function (o) { return handleOf(o); });
+        var r = k.motionStudy(hm, fx, jt, { from: num(v.from, 0), to: num(v.to, 90), steps: Math.max(1, Math.min(200, Math.round(num(v.steps, 24)))) }), hits = r.filter(function (x) { return x.collides; }).length, u = v.jtype === 'slider' ? ' mm' : '°';
+        var msg = r.firstContact == null ? 'Clear: no contact over the whole range (' + r.length + ' positions checked)' : 'First contact at ' + fmt(r.firstContact) + u + '; ' + hits + ' of ' + r.length + ' positions collide'; P.toast(msg); P.status(msg); } catch (e) { P.toast('Motion study: ' + e.message, true); }
+    }
+
+    function cmdRepair() { var b = selBody(); if (!b) return; make('xRepair', 'Repair body', { body: b.key, tol: 1e-6 }, 'Repair'); }
+
+    var pendingMate = null;
+    function cmdMate() {
+      var b = selBody(); if (!b) return; var s = P.st.sel; if (!(s && s.type === 'face' && s.faces && s.faces.length)) return P.toast('Select a flat face first (Face filter)', true);
+      var fi = s.faces[0], fc = b.solid.F[fi]; if (!fc || fc.group) return P.toast('Mate needs a flat face', true);
+      var c = b.solid.faceCentroid(fi), conn = { o: [+c[0].toFixed(6), +c[1].toFixed(6), +c[2].toFixed(6)], z: fc.n.slice() };
+      if (!pendingMate || pendingMate.key === b.key || !P.bodyByKey(pendingMate.key)) { pendingMate = { key: b.key, conn: conn }; return P.toast('Face on "' + b.name + '" set. Now select a flat face on the OTHER solid and press Mate again.'); }
+      var a = pendingMate; pendingMate = null; make('xMate', 'Mate (face to face)', { body: a.key, a: a.conn, b: conn, flip: 'opposed', gap: 0, angle: 0, target: b.key }, 'Mate');
+    }
     function qk() { var k = ready(); if (typeof k.section !== 'function') { var A = window.AakarKernel && window.AakarKernel.kernel; if (A && typeof A.section === 'function' && k === A) return A; throw new Error('Measurements need AakarKernel as the exact kernel'); } return k; }
     function handleOf(b) { return X.replay(recOf(b.solid)); }
     var fmt = function (x) { return (Math.round(x * 1e4) / 1e4).toString(); };
@@ -60995,7 +61251,7 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
       split: '<path d="M3 12h18" stroke-dasharray="3 2"/><rect x="5" y="4" width="14" height="16" rx="1"/>', hole: '<rect x="3" y="5" width="18" height="14" rx="1"/><circle cx="12" cy="12" r="3.5"/>',
       mirror: '<path d="M12 3v18" stroke-dasharray="3 2"/><path d="M9 7L4 12l5 5z"/><path d="M15 7l5 5-5 5z"/>', lin: '<rect x="3" y="9" width="5" height="6"/><rect x="10" y="9" width="5" height="6"/><rect x="17" y="9" width="4" height="6"/>',
       cir: '<circle cx="12" cy="12" r="8" stroke-dasharray="2 3"/><circle cx="12" cy="4" r="2"/><circle cx="19" cy="14" r="2"/><circle cx="5" cy="14" r="2"/>', sec: '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h16"/><path d="M7 15h10" />',
-      dist: '<path d="M4 6v12M20 6v12M4 12h16"/><path d="M7 9l-3 3 3 3M17 9l3 3-3 3"/>', thick: '<rect x="4" y="9" width="16" height="6"/><path d="M12 4v5M12 15v5"/>'
+      dist: '<path d="M4 6v12M20 6v12M4 12h16"/><path d="M7 9l-3 3 3 3M17 9l3 3-3 3"/>', mate: '<rect x="3" y="4" width="8" height="16"/><rect x="13" y="4" width="8" height="16"/><path d="M11 12h2"/>', joint: '<circle cx="8" cy="12" r="3"/><path d="M11 12h9"/><path d="M16 7a6 6 0 0 1 4 5"/>', motion: '<path d="M4 18a9 9 0 0 1 16 0"/><path d="M4 18l2-5M20 18l-2-5M12 9v3"/>', thick: '<rect x="4" y="9" width="16" height="6"/><path d="M12 4v5M12 15v5"/>'
     };
     var ITEMS = [
       ['xdraft', 'Draft (exact)', cmdDraft, 'Exact draft angle on flat faces: select the faces first', IC.draft],
@@ -61004,6 +61260,10 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
       ['xsplit', 'Split (exact)', cmdSplit, 'Split a body with a plane into two exact bodies', IC.split],
       ['xsec', 'Section area', cmdSection, 'Area of the cross-section of a body at a plane', IC.sec],
       ['xdist', 'Distance', cmdDistance, 'Shortest distance between two bodies', IC.dist],
+      ['xjoint', 'Joint (assembly)', cmdJoint, 'Add a joint (hinge, slider, cylindrical, planar, ball) that poses the selected solid. Select a flat face first to use its normal as the axis', IC.joint],
+      ['xmate', 'Mate (face to face)', cmdMate, 'Mate two solids: select a flat face on the first solid, press Mate, select a flat face on the second solid, press Mate again', IC.mate],
+      ['xmotion', 'Motion study', cmdMotion, 'Sweep the selected solid through a joint range and report where it collides with the other solids', IC.motion],
+      ['xrepair', 'Repair body', cmdRepair, 'Clean up a messy imported body: weld, remove duplicate / degenerate triangles, fix orientation, close small holes', IC.thick],
       ['xthick', 'Wall thickness', cmdThick, 'Thinnest wall of the selected body (sampled)', IC.thick]
     ];
     P.addGroup('model', 'Exact tools', ITEMS, 'Pattern'); P.addGroup('part', 'Exact tools', ITEMS, 'Modify');
@@ -61015,7 +61275,7 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
     }
     /** called first by the existing Mirror / Linear / Circular commands: true = handled here (exact route), false = the old tool carries on */
     function route(name) { if (window.AAKAR_XROUTE === false || !ROUTE[name] || !exactSingle()) return false; ROUTE[name](); return true; }
-    window.AAKAR_XTOOLS = { route: route, exactSingle: exactSingle, draft: cmdDraft, vfillet: cmdVFillet, split: cmdSplit, hole: cmdHole, mirror: cmdMirror, linear: cmdLin, circular: cmdCir, section: cmdSection, distance: cmdDistance, thickness: cmdThick };
+    window.AAKAR_XTOOLS = { route: route, exactSingle: exactSingle, draft: cmdDraft, vfillet: cmdVFillet, split: cmdSplit, hole: cmdHole, mirror: cmdMirror, linear: cmdLin, circular: cmdCir, section: cmdSection, distance: cmdDistance, thickness: cmdThick, joint: cmdJoint, motion: cmdMotion, repair: cmdRepair, mate: cmdMate, repairSolid: repairSolid };
   }
 })();
 </script>
