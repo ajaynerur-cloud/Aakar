@@ -12314,8 +12314,8 @@ function faceEdgeItems(loops) {
   }
   // 8.75: one task-based grouping for every tab. Tools keep their ids; only the group a button sits in changes.
   const REGROUP = {
-    model: [['Sketch', ['Sketch', 'Sketch+', 'Ref images', 'Reference']], ['Start a solid', ['Shapes', 'Solid', 'Create']], ['Change a solid', ['Modify', 'Combine', 'Pattern', 'Face tools', 'Direct+']], ['Ready-made parts', ['Machine parts']], ['Assembly', ['Assembly']], ['Mate points', ['Mate points']], ['Animation', ['Animation']], ['Check & export', ['Inspect', 'Mesh', 'Export 3D', 'Exchange']], ['Examples', ['Sketch+ examples']], ['More', ['Guides', 'History', 'Parameters', 'Macros', 'Kernel', 'Help']]],
-    part: [['Sketch', ['Sketch', 'Ref images', 'Reference']], ['Start a solid', ['Create']], ['Change a solid', ['Modify', 'Face tools', 'Direct+']], ['Ready-made parts', ['Hole & library']], ['Check & export', ['Part data', 'Names', 'Recognize']], ['Examples', ['Examples']]],
+    model: [['Sketch', ['Sketch', 'Sketch+', 'Ref images', 'Reference']], ['Start a solid', ['Shapes', 'Solid', 'Create']], ['Change a solid', ['Modify', 'Combine', 'Pattern', 'Face tools', 'Direct+', 'Exact tools']], ['Ready-made parts', ['Machine parts']], ['Assembly', ['Assembly']], ['Mate points', ['Mate points']], ['Animation', ['Animation']], ['Check & export', ['Inspect', 'Mesh', 'Export 3D', 'Exchange']], ['Examples', ['Sketch+ examples']], ['More', ['Guides', 'History', 'Parameters', 'Macros', 'Kernel', 'Help']]],
+    part: [['Sketch', ['Sketch', 'Ref images', 'Reference']], ['Start a solid', ['Create']], ['Change a solid', ['Modify', 'Face tools', 'Direct+', 'Exact tools']], ['Ready-made parts', ['Hole & library']], ['Check & export', ['Part data', 'Names', 'Recognize']], ['Examples', ['Examples']]],
     partx: [['Sketch', ['Sketch', 'Sketch+', 'Ref images', 'Reference']], ['Change a solid', ['Shape', 'Shape+', 'Blend+', 'Patterns', 'Face tools']], ['Ready-made parts', ['Threads & coils']], ['Mould', ['Mould']], ['Weldment', ['Weldment']], ['Configure', ['Configure', 'Design table']], ['Check & export', ['Check']], ['Examples', ['Examples']], ['More', ['Kernel']]],
     form: [['Sketch', ['Sketch', 'Ref images']], ['Start a solid', ['Shapes', 'Solid', 'Loft & Sweep']], ['Change a solid', ['Edit shape', 'Form', 'Detail', 'Move', 'Merge', 'Repeat', 'Quick']], ['Pick', ['Pick']], ['Mate points', ['Mate points']], ['Animation', ['Animation']], ['More', ['Guides', 'Units']]],
     surface: [['Sketch', ['Sketch', 'Ref images', 'Reference']], ['Make surfaces', ['Exact surfaces', 'Surface+', 'Surface tools']], ['Change surfaces', ['Surface edit', 'Booleans & blends', 'Blends', 'Face tools']], ['Ready-made parts', ['Pattern vases']], ['Check & export', ['Analyse']]],
@@ -12354,6 +12354,7 @@ function faceEdgeItems(loops) {
     ['Mate points', ['mpAdd', 'mpAuto', 'mpTable', 'mpFast']],
     ['Animation', ['asm3Mates', 'asm3Anim']],
     ['Transform', ['w1m', 'mirror', ['Pattern', 'lpat', 'cpat', 'pxpat', 'pxcpat', 'pxfmir', 'w2fpat'], 'dup', 'del']],
+    ['Exact tools', ['xhole', 'xsplit', 'xmirror', 'xlin', 'xcir', 'xsec', 'xdist', 'xthick']],
     ['Analyse', ['x10meas', 'x10sec', ['Part data', 'ptprop', 'ptmass', 'exactp', 'exactk'], ['Draft · Wall', 'pxdan', 'pxwall'], 'x10par', ['Names', 'iknames', 'ikfeat']]],
     ['Make', [['Assembly', 'x10asm', 'x10sess', 'x10ins', 'x10insw', 'x10mate', 'x10expl'], ['Quick joints', 'jtpin', 'jtslide', 'jtpinslide', 'jtball', 'jtscrew', 'jtgear', 'jtfixed', 'jtsurface', 'jtctl'], ['Mould', 'pxsplit', 'pxmold'], ['Weldment', 'pxweld', 'pxcut'], 'pxplace', ['Configure', 'pxcfg', 'ikdt', 'ikdtdim'], ['Convert', 'cvsrf', 'cvsdon', 'cvsdmg', 'cvfx', 'cvs2sd', 'cvn2sd'], ['Mesh', 'ikdecim', 'ikmcheck']]],
     ['Exchange', [['Exchange', 'x81skpIn', 'x81skpOut', 'x81plIn', 'x81plOut', 'x81obj', 'x81skm', 'x814glb', 'x814mf'], ['History', 'x81tlb', 'x81hist', 'x81dims']]],
@@ -60466,6 +60467,199 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
     var size = Math.hypot(a[0] - b[0], a[1] - b[1]), W = R.w || 1, H = R.h || 1;
     var off = q[0] < 20 || q[1] < 20 || q[0] > W - 20 || q[1] > H - 20, tiny = size < 14, huge = size > 4 * Math.max(W, H);
     if (off || tiny || huge) { P.fitView(); }
+  }
+})();
+</script>
+<script id="aakXTools">
+(function () {
+  'use strict';
+  // "Exact tools" ribbon group (Solid tab): Split, Hole, Mirror, Linear / Circular pattern as exact, parametric features (the result keeps an exact recipe, so later exact
+  // operations keep working), plus Section area, Distance and Wall thickness measurements. All of them need a body that has an exact recipe
+  // (primitives, extrusions, revolves, booleans, rounds...); a faceted-only body gets a clear message instead of a wrong answer.
+  var iv = setInterval(function () {
+    var P = window.PRISM, C = window.CAD; if (!P || !P.addGroup || !P.FUI || !C || !C.featExt || !C.exact) return;
+    clearInterval(iv); try { init(P, C); } catch (e) { console.warn('exact tools', e); }
+  }, 300);
+
+  function init(P, C) {
+    var X = C.exact, PI = Math.PI;
+    var sub = function (a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }, add = function (a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }, mul = function (a, s) { return [a[0] * s, a[1] * s, a[2] * s]; };
+    var dot = function (a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }, cross = function (a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; };
+    var unit = function (a) { var l = Math.hypot(a[0], a[1], a[2]); if (!(l > 0)) throw new Error('zero-length direction'); return mul(a, 1 / l); };
+    var AX = { '+x': [1, 0, 0], '-x': [-1, 0, 0], '+y': [0, 1, 0], '-y': [0, -1, 0], '+z': [0, 0, 1], '-z': [0, 0, -1], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+    var AXOPT = [['+z', '+Z (up)'], ['-z', '-Z (down)'], ['+x', '+X'], ['-x', '-X'], ['+y', '+Y'], ['-y', '-Y']], NRM = [['x', 'X (plane YZ)'], ['y', 'Y (plane XZ)'], ['z', 'Z (plane XY)']];
+    var I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1], num = function (x, d) { x = +x; return isFinite(x) ? x : d; };
+    function frameR(w) { var z = unit(w), u = Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = unit(cross(u, z)), y = cross(z, x); return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]]; }
+    function rotR(ax, ang) { var k = unit(ax), c = Math.cos(ang), s = Math.sin(ang), C = 1 - c, x = k[0], y = k[1], z = k[2];
+      return [c + x * x * C, x * y * C - z * s, x * z * C + y * s, y * x * C + z * s, c + y * y * C, y * z * C - x * s, z * x * C - y * s, z * y * C + x * s, c + z * z * C]; }
+    var apply = function (R, p) { return [R[0] * p[0] + R[1] * p[1] + R[2] * p[2], R[3] * p[0] + R[4] * p[1] + R[5] * p[2], R[6] * p[0] + R[7] * p[1] + R[8] * p[2]]; };
+    var xf = function (a, R, t) { return { op: 'xf', a: a, R: R, t: t }; }, uni = function (a, b) { return { op: 'union', a: a, b: b }; };
+
+    // ---------------------------------------------------------------- helpers around the exact kernel
+    function ready() { if (X.state !== 'ready' || !X.kernel) throw new Error('The exact kernel is not loaded (Exact panel)'); return X.kernel; }
+    function recOf(solid) { var r = X.recipeOf(solid) || (X.polyRecipe && X.polyRecipe(solid)); if (!r) throw new Error('This body is not exact (it needs a primitive / extrusion / boolean history). Rebuild it from exact steps.'); return r; }
+    function bodyDiag(solid) { var b = solid.bbox(); return Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) || 1; }
+    function volOk(k, node) { var v = 0; try { v = k.volume(node); } catch (e) { v = 0; } return v > 1e-9; }
+    /** recipe -> kernel body -> display solid(s); `hh` is the feature helper */
+    function result(k, rec) { var node = X.replay(rec); if (!volOk(k, node)) throw new Error('The result is empty - check the position'); var s = X.exactSolidOf(node, rec); return s ? [s] : X.meshToSolids(k.mesh(node, 0.001)); }
+    function putResult(st2, h, b, f, rec, keyOverride, name) {
+      var k = ready(), sol = result(k, rec);
+      if (keyOverride) h.putBodies(st2, keyOverride, name || b.name, sol, b.src, b.bim);
+      else if (sol.length === 1) h.setSolid(st2, b, sol[0]); else h.putBodies(st2, b.key, b.name, sol, b.src, b.bim);
+      return st2;
+    }
+    var bodyOpts = function (stt) { var L = [].concat(Array.from(stt.bodies.values())).map(function (b) { return [b.key, (P.meta().names && P.meta().names[b.key]) || b.name]; }); return L.length ? L : [['', '(no solid)']]; };
+    function selBody() { var s = P.st.sel, b = s && s.bodyId && P.bodyByKey(s.bodyId); if (!b) { var vis = P.st.bodies.filter(function (x) { return x.visible; }); if (vis.length === 1) b = vis[0]; } if (!b) P.toast('Select a body first', true); return b; }
+    function halfBox(b, point, w) { var S = 4 * (bodyDiag(b.solid) + 1) + 4 * Math.hypot.apply(null, sub(point, [0, 0, 0])) + 1; return xf({ op: 'box', w: S, d: S, h: S, o: [0, 0, 0] }, frameR(w), point); }
+
+    // ---------------------------------------------------------------- features
+    var NAMES = { xSplit: 'Split (exact)', xHole: 'Hole (exact)', xMirror: 'Mirror (exact)', xLinPat: 'Linear pattern (exact)', xCirPat: 'Circular pattern (exact)' };
+    C.featNames = Object.assign(C.featNames || {}, NAMES);
+
+    // ---- split by a plane
+    C.featExt.xSplit = function (f, st2, h) {
+      var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); ready();
+      var n = unit(AX[p.axis] || [0, 0, 1]), pt = mul(n, num(p.offset, 0)), rec = recOf(b.solid), keep = p.keep || 'both';
+      var recA = { op: 'intersect', a: rec, b: halfBox(b, pt, n) }, recB = { op: 'intersect', a: rec, b: halfBox(b, pt, mul(n, -1)) }, k = X.kernel;
+      var okA = volOk(k, X.replay(recA)), okB = volOk(k, X.replay(recB));
+      if (!okA && !okB) throw new Error('The plane does not pass through the body');
+      if (keep === 'a') { if (!okA) throw new Error('Nothing remains on side A'); return putResult(st2, h, b, f, recA); }
+      if (keep === 'b') { if (!okB) throw new Error('Nothing remains on side B'); return putResult(st2, h, b, f, recB); }
+      if (!okA || !okB) throw new Error('The plane does not split the body - move it through the part');
+      putResult(st2, h, b, f, recA); putResult(st2, h, b, f, recB, f.id + ':B', b.name + ' · B'); return st2;
+    };
+    P.FUI.xSplit = function (f, stt) {
+      var p = f.params;
+      return { fields: [{ key: 'body', label: 'Solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } }, { key: 'axis', label: 'Plane normal', value: p.axis || 'z', options: NRM },
+        { key: 'offset', label: 'Plane position along the normal (mm)', value: num(p.offset, 0) }, { key: 'keep', label: 'Keep', value: p.keep || 'both', options: [['both', 'Both halves (two bodies)'], ['a', 'Side A (normal side)'], ['b', 'Side B']] }],
+        note: 'Exact split with a plane; both halves keep exact faces.', apply: function (v) { return { body: v.body, axis: v.axis, offset: num(v.offset, 0), keep: v.keep }; } };
+    };
+
+    // ---- hole wizard
+    function holeTool(p, dl) {
+      var d = num(p.d, 6), r = d / 2, ext = Math.max(d, 1), thru = !(num(p.depth, 0) > 0), depth = thru ? 4 * dl + 10 : +p.depth, parts;
+      if (!(d > 0)) throw new Error('Diameter must be positive');
+      parts = [{ op: 'cylinder', r: r, h: depth + ext, o: [0, 0, -ext] }];
+      if (num(p.cbD, 0) > 0) { if (!(p.cbD > d && num(p.cbH, 0) > 0)) throw new Error('Counterbore needs a larger diameter and a depth'); if (!thru && p.cbH >= depth) throw new Error('Counterbore is deeper than the hole'); parts.push({ op: 'cylinder', r: p.cbD / 2, h: +p.cbH + ext, o: [0, 0, -ext] }); }
+      if (num(p.csD, 0) > 0) { if (!(p.csD > d)) throw new Error('Countersink needs a larger diameter'); var hh = (p.csD - d) / 2 / Math.tan(num(p.csA, 90) * PI / 360); if (!thru && hh >= depth) throw new Error('Countersink is deeper than the hole');
+        parts.push({ op: 'cone', r: p.csD / 2, rt: r, h: hh, o: [0, 0, 0] }); parts.push({ op: 'cylinder', r: p.csD / 2, h: ext, o: [0, 0, -ext] }); }
+      if (p.tip === 'yes' && !thru) parts.push({ op: 'cone', r: r, rt: 0, h: r / Math.tan(118 * PI / 360), o: [0, 0, depth] });
+      var t = parts[0]; for (var i = 1; i < parts.length; i++) t = uni(t, parts[i]);
+      return xf(t, frameR(p.dir || [0, 0, -1]), [num(p.x, 0), num(p.y, 0), num(p.z, 0)]);
+    }
+    C.featExt.xHole = function (f, st2, h) {
+      var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); ready();
+      var rec = recOf(b.solid); return putResult(st2, h, b, f, { op: 'subtract', a: rec, b: holeTool(p, bodyDiag(b.solid)) });
+    };
+    P.FUI.xHole = function (f, stt) {
+      var p = f.params, face = p.dirv && p.dirv.length === 3;
+      return { fields: [{ key: 'body', label: 'Solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } },
+        { key: 'x', label: 'Position X (mm)', value: num(p.x, 0) }, { key: 'y', label: 'Position Y (mm)', value: num(p.y, 0) }, { key: 'z', label: 'Position Z - where the axis meets the surface (mm)', value: num(p.z, 0) },
+        { key: 'dirk', label: 'Drill direction (into the material)', value: p.dirk || (face ? 'face' : '-z'), options: (face ? [['face', 'Along the selected face']] : []).concat(AXOPT) },
+        { key: 'd', label: 'Diameter (mm)', value: num(p.d, 6) }, { key: 'depth', label: 'Depth (mm, 0 = through)', value: num(p.depth, 0) },
+        { key: 'cbD', label: 'Counterbore diameter (0 = none)', value: num(p.cbD, 0) }, { key: 'cbH', label: 'Counterbore depth (mm)', value: num(p.cbH, 0), show: function (v) { return num(v.cbD, 0) > 0; } },
+        { key: 'csD', label: 'Countersink diameter (0 = none)', value: num(p.csD, 0) }, { key: 'csA', label: 'Countersink angle (deg)', value: num(p.csA, 90), show: function (v) { return num(v.csD, 0) > 0; } },
+        { key: 'tip', label: 'Drill-point tip (blind holes)', value: p.tip || 'no', options: [['no', 'Flat bottom'], ['yes', '118 deg cone']] }],
+        note: 'Exact hole: through or blind, with counterbore, countersink or drill tip.',
+        apply: function (v) { return Object.assign({}, p, { body: v.body, x: num(v.x, 0), y: num(v.y, 0), z: num(v.z, 0), dirk: v.dirk, dir: v.dirk === 'face' ? p.dirv : AX[v.dirk], d: num(v.d, 6), depth: num(v.depth, 0), cbD: num(v.cbD, 0), cbH: num(v.cbH, 0), csD: num(v.csD, 0), csA: num(v.csA, 90), tip: v.tip }); } };
+    };
+
+    // ---- mirror
+    C.featExt.xMirror = function (f, st2, h) {
+      var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); ready();
+      var n = unit(AX[p.axis] || [1, 0, 0]), pt = mul(n, num(p.offset, 0)), R = [1 - 2 * n[0] * n[0], -2 * n[0] * n[1], -2 * n[0] * n[2], -2 * n[1] * n[0], 1 - 2 * n[1] * n[1], -2 * n[1] * n[2], -2 * n[2] * n[0], -2 * n[2] * n[1], 1 - 2 * n[2] * n[2]];
+      var rec = recOf(b.solid), mir = xf(rec, R, mul(n, 2 * dot(n, pt))), keep = p.keep || 'merge';
+      if (keep === 'replace') return putResult(st2, h, b, f, mir);
+      if (keep === 'copy') return putResult(st2, h, b, f, mir, f.id, b.name + ' (mirror)');
+      return putResult(st2, h, b, f, uni(rec, mir));
+    };
+    P.FUI.xMirror = function (f, stt) {
+      var p = f.params;
+      return { fields: [{ key: 'body', label: 'Solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } }, { key: 'axis', label: 'Mirror plane', value: p.axis || 'x', options: NRM },
+        { key: 'offset', label: 'Plane position (mm)', value: num(p.offset, 0) }, { key: 'keep', label: 'Result', value: p.keep || 'merge', options: [['merge', 'Join original and mirror (one body)'], ['copy', 'Mirror as a new body'], ['replace', 'Replace the body by its mirror']] }],
+        note: 'Exact mirror (a true reflection - faces stay exact).', apply: function (v) { return { body: v.body, axis: v.axis, offset: num(v.offset, 0), keep: v.keep }; } };
+    };
+
+    // ---- patterns
+    function chain(recs) { var r = recs[0]; for (var i = 1; i < recs.length; i++) r = uni(r, recs[i]); return r; }
+    C.featExt.xLinPat = function (f, st2, h) {
+      var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); ready();
+      var n = Math.round(num(p.n, 3)); if (!(n >= 2 && n <= 200)) throw new Error('Count must be 2 to 200'); var d = unit(AX[p.axis] || [1, 0, 0]), rec = recOf(b.solid), copies = [];
+      for (var i = 0; i < n; i++) copies.push(i === 0 ? rec : xf(rec, I3, mul(d, num(p.spacing, 10) * i))); return putResult(st2, h, b, f, chain(copies));
+    };
+    P.FUI.xLinPat = function (f, stt) {
+      var p = f.params;
+      return { fields: [{ key: 'body', label: 'Solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } }, { key: 'axis', label: 'Direction', value: p.axis || '+x', options: AXOPT },
+        { key: 'n', label: 'Number of copies (including the original)', value: num(p.n, 3) }, { key: 'spacing', label: 'Spacing (mm)', value: num(p.spacing, 20) }],
+        note: 'Copies that touch or overlap are joined into one exact body.', apply: function (v) { return { body: v.body, axis: v.axis, n: Math.round(num(v.n, 3)), spacing: num(v.spacing, 20) }; } };
+    };
+    C.featExt.xCirPat = function (f, st2, h) {
+      var p = f.params, b = st2.bodies.get(p.body); if (!b) throw new Error('Body not found'); ready();
+      var n = Math.round(num(p.n, 6)); if (!(n >= 2 && n <= 200)) throw new Error('Count must be 2 to 200'); var ax = unit(AX[p.axis] || [0, 0, 1]), c = [num(p.cx, 0), num(p.cy, 0), num(p.cz, 0)], A = num(p.angle, 360) * PI / 180;
+      var full = Math.abs(Math.abs(A) - 2 * PI) < 1e-9, step = full ? A / n : A / (n - 1), rec = recOf(b.solid), copies = [];
+      for (var i = 0; i < n; i++) { if (i === 0) { copies.push(rec); continue; } var R = rotR(ax, step * i); copies.push(xf(rec, R, sub(c, apply(R, c)))); }
+      return putResult(st2, h, b, f, chain(copies));
+    };
+    P.FUI.xCirPat = function (f, stt) {
+      var p = f.params;
+      return { fields: [{ key: 'body', label: 'Solid', value: p.body, optionsFn: function () { return bodyOpts(stt); } }, { key: 'axis', label: 'Axis direction', value: p.axis || '+z', options: AXOPT },
+        { key: 'cx', label: 'Axis passes through X (mm)', value: num(p.cx, 0) }, { key: 'cy', label: 'Axis passes through Y (mm)', value: num(p.cy, 0) }, { key: 'cz', label: 'Axis passes through Z (mm)', value: num(p.cz, 0) },
+        { key: 'n', label: 'Number of copies (including the original)', value: num(p.n, 6) }, { key: 'angle', label: 'Total angle (deg, 360 = full turn)', value: num(p.angle, 360) }],
+        note: 'Copies that touch or overlap are joined into one exact body.', apply: function (v) { return { body: v.body, axis: v.axis, cx: num(v.cx, 0), cy: num(v.cy, 0), cz: num(v.cz, 0), n: Math.round(num(v.n, 6)), angle: num(v.angle, 360) }; } };
+    };
+
+    // ---------------------------------------------------------------- commands (buttons)
+    async function make(type, title, prm, nm) { try { var f = await P.createViaFUI(type, title, prm); if (f) { f.name = nm + ' ' + (P.bodyByKey(prm.body) || {}).name; P.refreshPanels(); } } catch (e) { P.toast(title + ': ' + e.message, true); } }
+    function cmdSplit() { var b = selBody(); if (!b) return; var prm = { body: b.key, axis: 'z', offset: Math.round(((b.solid.bbox().min[2] + b.solid.bbox().max[2]) / 2) * 100) / 100, keep: 'both' }; make('xSplit', 'Split body (exact)', prm, 'Split'); }
+    function cmdHole() {
+      var b = selBody(); if (!b) return; var s = P.st.sel, prm = { body: b.key, d: 6, depth: 0, cbD: 0, cbH: 0, csD: 0, csA: 90, tip: 'no' };
+      if (s && s.type === 'face' && s.faces && s.faces.length && b.solid.F[s.faces[0]] && !b.solid.F[s.faces[0]].group) { var fi = s.faces[0], fc = b.solid.F[fi], c = b.solid.faceCentroid(fi); prm.x = +c[0].toFixed(3); prm.y = +c[1].toFixed(3); prm.z = +c[2].toFixed(3); prm.dirv = mul(fc.n, -1); prm.dirk = 'face'; }
+      else { var bb = b.solid.bbox(); prm.x = +((bb.min[0] + bb.max[0]) / 2).toFixed(3); prm.y = +((bb.min[1] + bb.max[1]) / 2).toFixed(3); prm.z = +bb.max[2].toFixed(3); prm.dirk = '-z'; }
+      make('xHole', 'Hole (exact)', prm, 'Hole in');
+    }
+    function cmdMirror() { var b = selBody(); if (b) make('xMirror', 'Mirror (exact)', { body: b.key, axis: 'x', offset: 0, keep: 'merge' }, 'Mirror'); }
+    function cmdLin() { var b = selBody(); if (!b) return; var bb = b.solid.bbox(); make('xLinPat', 'Linear pattern (exact)', { body: b.key, axis: '+x', n: 3, spacing: Math.ceil(bb.max[0] - bb.min[0] + 10) }, 'Pattern of'); }
+    function cmdCir() { var b = selBody(); if (b) make('xCirPat', 'Circular pattern (exact)', { body: b.key, axis: '+z', cx: 0, cy: 0, cz: 0, n: 6, angle: 360 }, 'Pattern of'); }
+
+    function qk() { var k = ready(); if (typeof k.section !== 'function') { var A = window.AakarKernel && window.AakarKernel.kernel; if (A && typeof A.section === 'function' && k === A) return A; throw new Error('Measurements need AakarKernel as the exact kernel'); } return k; }
+    function handleOf(b) { return X.replay(recOf(b.solid)); }
+    var fmt = function (x) { return (Math.round(x * 1e4) / 1e4).toString(); };
+    async function cmdSection() {
+      var b = selBody(); if (!b) return; var bb = b.solid.bbox();
+      var v = await P.dialog('Section area (exact kernel)', [{ key: 'axis', label: 'Cutting plane normal', value: 'z', options: NRM }, { key: 'offset', label: 'Plane position (mm)', value: Math.round((bb.min[2] + bb.max[2]) / 2 * 100) / 100 }], { note: 'Cuts the body with a plane and reports the area of the cross-section.' });
+      if (!v) return; try { var k = qk(), n = AX[v.axis], r = k.section(handleOf(b), { point: mul(n, num(v.offset, 0)), normal: n });
+        var msg = r.loops.length ? 'Section area ' + fmt(r.area) + ' mm² in ' + r.loops.length + ' loop' + (r.loops.length > 1 ? 's' : '') + (r.exact ? ' (exact)' : ' (±' + fmt(r.tolerance) + ' mm on curved edges)') : 'The plane does not cut the body';
+        P.toast(msg); P.status(msg); } catch (e) { P.toast('Section area: ' + e.message, true); }
+    }
+    async function cmdDistance() {
+      var s = P.st.sel, ids = s && s.bodyIds && s.bodyIds.length >= 2 ? s.bodyIds : null, stt = P.st.state || C.feat.regen(P.st.doc), opts = bodyOpts(stt);
+      if (opts.length < 2) return P.toast('Distance needs two bodies', true);
+      var v = await P.dialog('Distance between two bodies', [{ key: 'a', label: 'First body', value: ids ? ids[0] : opts[0][0], options: opts }, { key: 'b', label: 'Second body', value: ids ? ids[1] : opts[1][0], options: opts }], { note: 'Shortest distance between the surfaces (0 when they touch or overlap).' });
+      if (!v) return; if (v.a === v.b) return P.toast('Pick two different bodies', true);
+      try { var k = qk(), A = P.bodyByKey(v.a), B = P.bodyByKey(v.b), r = k.distance(handleOf(A), handleOf(B));
+        var msg = r.overlap ? 'The bodies overlap (distance 0)' : 'Distance ' + fmt(r.distance) + ' mm' + (r.exact ? ' (exact)' : ' (±' + fmt(r.tolerance) + ' mm, curved faces)'); P.toast(msg); P.status(msg); } catch (e) { P.toast('Distance: ' + e.message, true); }
+    }
+    function cmdThick() {
+      var b = selBody(); if (!b) return; try { var k = qk(), r = k.thickness(handleOf(b)); var msg = isFinite(r.min) ? 'Thinnest wall about ' + fmt(r.min) + ' mm (sampled at ' + r.sampled + ' spots)' : 'No wall found'; P.toast(msg); P.status(msg); } catch (e) { P.toast('Wall thickness: ' + e.message, true); }
+    }
+    var IC = {
+      split: '<path d="M3 12h18" stroke-dasharray="3 2"/><rect x="5" y="4" width="14" height="16" rx="1"/>', hole: '<rect x="3" y="5" width="18" height="14" rx="1"/><circle cx="12" cy="12" r="3.5"/>',
+      mirror: '<path d="M12 3v18" stroke-dasharray="3 2"/><path d="M9 7L4 12l5 5z"/><path d="M15 7l5 5-5 5z"/>', lin: '<rect x="3" y="9" width="5" height="6"/><rect x="10" y="9" width="5" height="6"/><rect x="17" y="9" width="4" height="6"/>',
+      cir: '<circle cx="12" cy="12" r="8" stroke-dasharray="2 3"/><circle cx="12" cy="4" r="2"/><circle cx="19" cy="14" r="2"/><circle cx="5" cy="14" r="2"/>', sec: '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h16"/><path d="M7 15h10" />',
+      dist: '<path d="M4 6v12M20 6v12M4 12h16"/><path d="M7 9l-3 3 3 3M17 9l3 3-3 3"/>', thick: '<rect x="4" y="9" width="16" height="6"/><path d="M12 4v5M12 15v5"/>'
+    };
+    var ITEMS = [
+      ['xsplit', 'Split', cmdSplit, 'Split a body with a plane into two exact bodies', IC.split],
+      ['xhole', 'Hole', cmdHole, 'Exact hole wizard: through / blind, counterbore, countersink, drill tip. Select a flat face first to place it there', IC.hole],
+      ['xmirror', 'Mirror', cmdMirror, 'Exact mirror about a plane (join, new body or replace)', IC.mirror],
+      ['xlin', 'Linear', cmdLin, 'Exact linear pattern of the selected body', IC.lin],
+      ['xcir', 'Circular', cmdCir, 'Exact circular pattern of the selected body about an axis', IC.cir],
+      ['xsec', 'Section area', cmdSection, 'Area of the cross-section of a body at a plane', IC.sec],
+      ['xdist', 'Distance', cmdDistance, 'Shortest distance between two bodies', IC.dist],
+      ['xthick', 'Wall thickness', cmdThick, 'Thinnest wall of the selected body (sampled)', IC.thick]
+    ];
+    P.addGroup('model', 'Exact tools', ITEMS, 'Pattern'); P.addGroup('part', 'Exact tools', ITEMS, 'Modify');
+    window.AAKAR_XTOOLS = { split: cmdSplit, hole: cmdHole, mirror: cmdMirror, linear: cmdLin, circular: cmdCir, section: cmdSection, distance: cmdDistance, thickness: cmdThick };
   }
 })();
 </script>
