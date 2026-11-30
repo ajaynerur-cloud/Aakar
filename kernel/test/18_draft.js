@@ -24,22 +24,42 @@ run('draft', () => {
 });
 function box5() { return K.translate(K.box(10, 10, 30), [10, 10, -5]); }
 const kk = (g) => 1 / Math.tan(g / 2) - (PI - g) / 2;   // removed / added cross-section area / r^2 for an interior angle g
-run('variable fillet', () => {
-  const e = { p0: [40, 0, 20], p1: [40, 30, 20], nA: [1, 0, 0], nB: [0, 0, 1] };
-  const r = K.filletVariable(B(), e, 2, 6), exp = 30 * (4 + 12 + 36) / 3 * kk(PI / 2), got = V0 - K.volume(r);
-  T('convex 2 -> 6 mm: removed volume', rel(got, exp) < 5e-3, got.toFixed(3) + ' vs ' + exp.toFixed(3) + ' (' + (100 * rel(got, exp)).toFixed(3) + ' %)'); T('valid body', K.validate(r).ok);
-  T('result is marked approximate', r.__vfillet && r.__vfillet.approx && r.__vfillet.tol > 0, JSON.stringify(r.__vfillet));
-  const c = K.filletVariable(B(), e, 3, 3), ec = 30 * 9 * kk(PI / 2); T('constant radius agrees with the closed form', rel(V0 - K.volume(c), ec) < 5e-3, (V0 - K.volume(c)).toFixed(3) + ' vs ' + ec.toFixed(3));
-  const ex = K.roundEdge(B(), { kind: 'line', p0: e.p0, p1: e.p1, nA: e.nA, nB: e.nB }, 'fillet', 3); T('constant radius agrees with the exact fillet', rel(K.volume(c), K.volume(ex)) < 1e-3, K.volume(c) + ' vs ' + K.volume(ex));
-  const m = K.filletVariable(B(), e, 2, 2, { rm: 5, tm: 0.5 }), em = 2 * (15 * (4 + 10 + 25) / 3) * kk(PI / 2); T('middle radius 5 at mid edge', rel(V0 - K.volume(m), em) < 5e-3, (V0 - K.volume(m)).toFixed(3) + ' vs ' + em.toFixed(3));
-  const Lb = K.fuse(K.box(40, 30, 10), K.box(10, 30, 30)), ce = { p0: [10, 0, 10], p1: [10, 30, 10], nA: [0, 0, 1], nB: [1, 0, 0] }, v1 = K.volume(Lb), cr = K.filletVariable(Lb, ce, 2, 5);
-  const ecn = 30 * (4 + 10 + 25) / 3 * kk(PI / 2); T('concave edge adds material', rel(K.volume(cr) - v1, ecn) < 5e-3, (K.volume(cr) - v1).toFixed(3) + ' vs ' + ecn.toFixed(3)); T('concave: valid', K.validate(cr).ok && cr.__vfillet.concave === true);
-  const W = K.common(B(), K.transform(K.translate(K.box(200, 200, 200), [-100, -100, -200]), [1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 0, 0]));
+run('variable fillet (exact rolling ball)', () => {
+  const e = { p0: [40, 0, 20], p1: [40, 30, 20], nA: [1, 0, 0], nB: [0, 0, 1] }, ex1 = (o) => Object.assign({ exactOnly: true }, o || {});
+  const kinds = (n) => K.faceLoops(n).reduce((m, f) => { m[f.kind] = (m[f.kind] || 0) + 1; return m; }, {});
+  const inside = (n, c, u, d) => K.contains(n, [c[0] + u[0] * d, c[1] + u[1] * d, c[2] + u[2] * d]);
+  const r = K.filletVariable(B(), e, 2, 6, ex1()), exp = 30 * (4 + 12 + 36) / 3 * kk(PI / 2), got = V0 - K.volume(r);
+  T('convex 2 -> 6 mm: removed volume close to the perpendicular-section estimate', rel(got, exp) < 1e-2, got.toFixed(3) + ' vs ' + exp.toFixed(3) + ' (' + (100 * rel(got, exp)).toFixed(3) + ' %)');
+  T('valid body, marked exact', K.validate(r).ok && r.__vfillet.exact === true && !r.__vfillet.approx);
+  const kd = kinds(r); T('one true cone face and six flat faces', kd.cone === 1 && kd.plane === 6 && Object.keys(kd).length === 2, JSON.stringify(kd));
+  const u = [Math.SQRT1_2, 0, Math.SQRT1_2];   // the rolling ball at mid edge has radius 4 and its centre sits 4 in from both faces
+  const c = [36, 15, 16]; T('the rolling ball (radius 4) at mid edge touches the result surface exactly', inside(r, c, u, 3.99) && !inside(r, c, u, 4.01) && inside(r, c, u, 3.5), 'surface point at distance 4 from the ball centre');
+  T('far from the edge nothing changed', K.contains(r, [30, 15, 19.9]) && K.contains(r, [10, 15, 19.9]));
+  const cst = K.filletVariable(B(), e, 3, 3, ex1()), exr = K.roundEdge(B(), { kind: 'line', p0: e.p0, p1: e.p1, nA: e.nA, nB: e.nB }, 'fillet', 3);
+  T('constant radius is a cylinder identical to the exact fillet', kinds(cst).cylinder === 1 && rel(K.volume(cst), K.volume(exr)) < 1e-6, K.volume(cst) + ' vs ' + K.volume(exr));
+  const rv = K.filletVariable(B(), e, 6, 2, ex1()); T('reverse direction 6 -> 2 gives the mirror volume', rel(K.volume(rv), K.volume(r)) < 1e-4);
+  const v1k = K.filletVariable(B(), { p0: [40, 30, 0], p1: [40, 30, 20], nA: [1, 0, 0], nB: [0, 1, 0] }, 1, 4, ex1()); T('vertical edge, 1 -> 4 mm', K.validate(v1k).ok && kinds(v1k).cone === 1 && rel(V0 - K.volume(v1k), 20 * (1 + 4 + 16) / 3 * kk(PI / 2)) < 1e-2, (V0 - K.volume(v1k)).toFixed(3));
+  const m = K.filletVariable(B(), e, 2, 2, { rm: 5, tm: 0.5 }), em = 2 * (15 * (4 + 10 + 25) / 3) * kk(PI / 2);
+  T('middle radius 5 at mid edge: valid, volume close, flagged as faceted when the cone joint cannot be welded', K.validate(m).ok && rel(V0 - K.volume(m), em) < 5e-3 && (m.__vfillet.exact || m.__vfillet.approx), (V0 - K.volume(m)).toFixed(3) + ' vs ' + em.toFixed(3) + ' ' + (m.__vfillet.exact ? 'exact' : 'approx'));
+  T('exactOnly refuses what it cannot make exact', m.__vfillet.exact || !!thr(() => K.filletVariable(B(), e, 2, 2, ex1({ rm: 5, tm: 0.5 }))));
+  const Lb = K.fuse(K.box(40, 30, 10), K.box(10, 30, 30)), ce = { p0: [10, 0, 10], p1: [10, 30, 10], nA: [0, 0, 1], nB: [1, 0, 0] }, v1 = K.volume(Lb), cr = K.filletVariable(Lb, ce, 2, 5, ex1());
+  const ecn = 30 * (4 + 10 + 25) / 3 * kk(PI / 2); T('concave edge adds material (true cone)', rel(K.volume(cr) - v1, ecn) < 1e-2 && kinds(cr).cone === 1 && cr.__vfillet.concave === true && K.validate(cr).ok, (K.volume(cr) - v1).toFixed(3) + ' vs ' + ecn.toFixed(3));
+  const cc = K.filletVariable(Lb, ce, 3, 3, ex1()); T('concave constant radius is a cylinder', kinds(cc).cylinder === 1 && K.validate(cc).ok);
   const sl = K.trimPlane(B(), { point: [40, 0, 10], normal: [1, 0, 1] }, 'below'), g = 3 * PI / 4, oe = { p0: [30, 0, 20], p1: [30, 30, 20], nA: [0, 0, 1], nB: [Math.SQRT1_2, 0, Math.SQRT1_2] };
-  const ob = K.filletVariable(sl, oe, 2, 4), eo = 30 * (4 + 8 + 16) / 3 * kk(g); T('obtuse (135 deg) edge', rel(K.volume(sl) - K.volume(ob), eo) < 8e-3, (K.volume(sl) - K.volume(ob)).toFixed(3) + ' vs ' + eo.toFixed(3));
+  const ob = K.filletVariable(sl, oe, 2, 4, ex1()), eo = 30 * (4 + 8 + 16) / 3 * kk(g); T('obtuse (135 deg) edge', rel(K.volume(sl) - K.volume(ob), eo) < 1e-2 && kinds(ob).cone === 1 && K.validate(ob).ok, (K.volume(sl) - K.volume(ob)).toFixed(3) + ' vs ' + eo.toFixed(3));
+  const pk = K.cut(B(), K.translate(K.box(10, 10, 30), [30, 10, -5])), pe = K.filletVariable(pk, { p0: [40, 0, 20], p1: [40, 10, 20], nA: [1, 0, 0], nB: [0, 0, 1] }, 1, 3, ex1());
+  T('edge that stops at a pocket wall', K.validate(pe).ok && kinds(pe).cone === 1, JSON.stringify(kinds(pe)));
+  const sl2 = K.trimPlane(B(), { point: [40, 30, 10], normal: [0, 1, 1] }, 'below'), se = K.filletVariable(sl2, { p0: [40, 0, 20], p1: [40, 20, 20], nA: [1, 0, 0], nB: [0, 0, 1] }, 1, 3, ex1()), ese = 20 * (1 + 3 + 9) / 3 * kk(PI / 2);
+  T('edge ending at a slanted face is exact (round stops at the edge end)', K.validate(se).ok && se.__vfillet.exact === true && kinds(se).cone === 1 && rel(K.volume(sl2) - K.volume(se), ese) < 1e-2, (K.volume(sl2) - K.volume(se)).toFixed(3) + ' vs ' + ese.toFixed(3));
   T('parallel faces refused', !!thr(() => K.filletVariable(B(), { p0: [0, 0, 0], p1: [0, 30, 0], nA: [0, 0, 1], nB: [0, 0, -1] }, 2, 3)));
   T('radius too large refused', !!thr(() => K.filletVariable(B(), e, 2, 60)));
   T('bad radius refused', !!thr(() => K.filletVariable(B(), e, 0, 3)));
-  const s2 = K.stepExport(r); T('STEP export of the rounded body', /ADVANCED_FACE/.test(s2) || s2.length > 1000, s2.length + ' chars');
+  const s2 = K.stepExport(r); T('STEP export of the rounded body (cone surface)', /CONICAL_SURFACE/.test(s2) && /ADVANCED_FACE/.test(s2), s2.length + ' chars');
+});
+run('variable fillet (faceted construction kept as the fallback)', () => {
+  const e = { p0: [40, 0, 20], p1: [40, 30, 20], nA: [1, 0, 0], nB: [0, 0, 1] };
+  const r = K.filletVariableFaceted(B(), e, 2, 6), exp = 30 * (4 + 12 + 36) / 3 * kk(PI / 2), got = V0 - K.volume(r);
+  T('faceted 2 -> 6 mm: removed volume', rel(got, exp) < 5e-3, got.toFixed(3) + ' vs ' + exp.toFixed(3)); T('valid and marked approximate', K.validate(r).ok && r.__vfillet.approx && r.__vfillet.tol > 0);
+  const m = K.filletVariableFaceted(B(), e, 2, 2, { rm: 5, tm: 0.5 }), em = 2 * (15 * (4 + 10 + 25) / 3) * kk(PI / 2); T('faceted middle radius', rel(V0 - K.volume(m), em) < 5e-3);
 });
 console.log('\n' + p + ' passed, ' + f + ' failed'); process.exit(f ? 1 : 0);
