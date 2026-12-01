@@ -63,3 +63,12 @@ Not done / honest limits (need things this environment does not have)
 - Strength test: click-to-place joints and loads, joint kinds, motion types (see FINAL5).
 - Tests added: e2e 10 (beam deflection vs P*L^3/(3EI) on a C-channel), e2e 11 (linkage rigidity, screw advance).
 - Limits: linkage joint loads are not computed (test each link with Strength test); no dynamics (inertia, friction, springs); pin detection for linkages assumes parts overlap at their pins.
+
+## FINAL7
+- **Stair Studio**: first and last steps are now the same height as every other step. The first riser is cut shorter by the tread thickness, tread tops sit exactly one riser apart, and the cut/marking drawings (foot, top seat, first-riser row of the cut table) follow. Build check reports "evenly spaced".
+- **Motion physics**: each motion can now include weight, extra load, friction, spring, damper, hand push and bounce at stops. "Effort to move it" (with hardest angle, hand push at the handle, power), "Let go" simulation (speed, impacts, bounce), and an optional "speeding up and slowing down" load factor on joint loads.
+- **Linkage joint loads**: crank-slider and four-bar items get a planar Newton-Euler pin-load analysis (every pivot, slider guide, crank torque, power) with charts. Pin shear is checked. Each link/part can be run through the Strength test.
+- Pin shear stress shows 2 decimals when under 10 MPa.
+- Tests: e2e now 28 checks (hold torque vs m*g*arm, friction hold, linkage torque cross-check).
+
+Known limits: motion is 1-DOF per item; linkage forces are planar (out-of-plane gravity is carried by the frame); no slider friction in the Newton-Euler pin loads (friction only in the effort calculation); no coupling between separate motion items; beam strength test is a screening method (no local dents/buckling/contact pressure).

@@ -48695,6 +48695,7 @@ const SurfPath = (function () {
   var useCache = false;
   function bodiesAll() { if (useCache) { var sx = st.doc._cache && st.doc._cache[st.doc._cache.length - 1]; if (sx && sx.bodies) return Array.from(sx.bodies.values()).filter(function (b) { return b.solid; }); } return P.st.bodies.filter(function (b) { return b.solid && b.visible !== false; }); }
   function byKey(k) { return bodiesAll().find(function (b) { return b.key === k; }); }
+  function boxOfB(keys) { var mn = [1e18, 1e18, 1e18], mx = [-1e18, -1e18, -1e18]; baseBodies(keys).forEach(function (b) { var x = b.solid.bbox(); for (var i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], x.min[i]); mx[i] = Math.max(mx[i], x.max[i]); } }); return { mn: mn, mx: mx, c: [0, 1, 2].map(function (i) { return (mn[i] + mx[i]) / 2; }), e: [0, 1, 2].map(function (i) { return mx[i] - mn[i]; }) }; }
   function boxOf(keys) { var mn = [1e18, 1e18, 1e18], mx = [-1e18, -1e18, -1e18]; keys.forEach(function (k) { var b = byKey(k); if (!b) return; var x = b.solid.bbox(); for (var i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], x.min[i]); mx[i] = Math.max(mx[i], x.max[i]); } }); return { mn: mn, mx: mx, c: [0, 1, 2].map(function (i) { return (mn[i] + mx[i]) / 2; }), e: [0, 1, 2].map(function (i) { return mx[i] - mn[i]; }) }; }
   function centroid(keys) {
     var V = 0, c = [0, 0, 0]; keys.forEach(function (k) { var b = byKey(k); if (!b) return; CAD.solid.toPolys(b.solid).forEach(function (t) { var p = t.pts[0], q = t.pts[1], r = t.pts[2], vol = (p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])) / 6; V += vol; for (var i = 0; i < 3; i++) c[i] += vol * (p[i] + q[i] + r[i]) / 4; }); });
@@ -48805,16 +48806,16 @@ const SurfPath = (function () {
   }
   function syncVals() { if (!panel) return; items().forEach(function (it, i) { var r = panel.querySelector('[data-val="' + i + '"]'), l = panel.querySelector('[data-vl="' + i + '"]'); if (r) r.value = it.val; if (l) l.textContent = (+it.val || 0).toFixed(0) + it.unit; }); }
   function play() { if (!items().length) return P.toast('Add a motion first (pick a preset)', true); var f = mfeat(); f.params.items.forEach(function (it) { it._ov0 = false; }); if (run.stopHit) { setT(0, true); f.params.items.forEach(function (it) { it._ov0 = false; if (it.fixedKeys) { var B = bodiesAll(); try { var A = B.find(function (x) { return x.key === it.bodies[0]; }), C = B.find(function (x) { return x.key === it.fixedKeys[0]; }); it._ov0 = !!G.__aakDist(A, C).overlap; } catch (e) { /* ignore */ } } }); } if (run.t >= 1 && run.mode === 'once') run.t = 0; run.playing = true; run.t0 = performance.now() - run.t * run.secs * 1000; cancelAnimationFrame(run.raf); run.raf = requestAnimationFrame(frame); render(); }
-  function pause() { run.playing = false; cancelAnimationFrame(run.raf); render(); }
+  function pause() { run.playing = false; cancelAnimationFrame(run.raf); free.on = false; if (free.raf) cancelAnimationFrame(free.raf); render(); }
   function reset() { pause(); run.t = 0; var f = mfeat(); if (f) f.params.items.forEach(function (it) { it.val = it.lo || 0; }); applyNow(); render(); }
   // ---------------- loads at every pose ----------------
   var RHO = { steel: 7850, alu: 2700, wood: 600, plastic: 1200 };
   function loadsCheck(it, o) {
-    var keys = it.bodies, base = it.val; if (it.kind !== 'hinge' && it.kind !== 'slide') return null;
-    it.val = it.lo || 0; applyNow(true); useCache = true;
-    var c0 = centroid(keys), W = c0.V * 1e-9 * RHO[o.mat] * 9.81 + o.extra, N = 21, rows = [], i, g = [0, 0, -1], worst = { F: 0 }, tip = null, mb = boxOf(keys), fb = it.fixedKeys ? boxOf(it.fixedKeys) : null;
+    var keys = it.bodies; if (it.kind !== 'hinge' && it.kind !== 'slide') return null;
+    var gp = groupProps(keys, RHO[o.mat] || 7850), c0 = { c: gp.c, V: gp.V }, mass = gp.mass + o.extra / 9.81, W = mass * 9.81, N = 21, rows = [], i, g = [0, 0, -1], worst = { F: 0 }, tip = null, mb = boxOfB(keys), fb = it.fixedKeys ? boxOfB(it.fixedKeys) : null, Tm = Math.max(0.3, run.secs), cAt = function (val) { var T = solve(Object.assign({}, it, { val: val }))[0].T; return v3.add(mv(T.R, c0.c), T.t); };
     for (i = 0; i < N; i++) {
-      var val = it.lo + (it.hi - it.lo) * i / (N - 1), T = solve(Object.assign({}, it, { val: val }))[0].T, c = v3.add(mv(T.R, c0.c), T.t), Wv = v3.scale(g, W);
+      var uu = i / (N - 1), pr = profile(uu), val = it.lo + (it.hi - it.lo) * (o.dyn ? pr[0] : uu), c = cAt(val), Wv = v3.scale(g, W);
+      if (o.dyn) { var dt = Tm / 200, vA = it.lo + (it.hi - it.lo) * profile(Math.max(0, uu - dt / Tm))[0], vB = it.lo + (it.hi - it.lo) * profile(Math.min(1, uu + dt / Tm))[0], cm = cAt(vA), cp = cAt(vB), acc = v3.scale(v3.sub(v3.add(cm, cp), v3.scale(c, 2)), 1 / (dt * dt) * 1e-3); Wv = v3.scale(v3.sub(g.map(function (x) { return x * 9.81; }), acc), mass); }
       if (it.kind === 'hinge') {
         var n = v3.norm(it.axis), hs = o.span > 0 ? o.span : Math.max(50, 0.7 * mb.e[n.findIndex(function (x) { return Math.abs(x) > 0.5; })]), mid = v3.add(it.o, v3.scale(n, v3.dot(v3.sub(mb.c, it.o), n))), r = v3.sub(c, mid), M = v3.cross(r, Wv), Max = v3.dot(M, n), Mp = v3.sub(M, v3.scale(n, Max)), Dp = v3.scale(v3.cross(n, Mp), 2 / hs), F1 = v3.scale(v3.add(v3.scale(Wv, -1), Dp), 0.5), F2 = v3.scale(v3.sub(v3.scale(Wv, -1), Dp), 0.5), Fm = Math.max(v3.len(F1), v3.len(F2));
         rows.push({ v: val, F: Fm, hold: Math.abs(Max) / 1000 }); if (Fm > worst.F) worst = { F: Fm, v: val };
@@ -48826,13 +48827,13 @@ const SurfPath = (function () {
         var Fm2 = Math.max(F1b, F2b); if ((F1b < -1e-6 || F2b < -1e-6) && tip == null) tip = val; rows.push({ v: val, F: Fm2, hold: 0, lift: Math.min(F1b, F2b) }); if (Fm2 > worst.F) worst = { F: Fm2, v: val };
       }
     }
-    useCache = false; it.val = base; applyNow(false); return { rows: rows, W: W, worst: worst, tip: tip, hs: hs };
+    return { rows: rows, W: W, worst: worst, tip: tip, hs: hs };
   }
   function chart(rows, unit, key, label, col) {
     var Wd = 330, H = 86, mx = Math.max.apply(null, rows.map(function (r) { return r[key]; }).concat([1e-9])), pts = rows.map(function (r, i) { return (14 + (Wd - 20) * i / (rows.length - 1)).toFixed(1) + ',' + (H - 14 - (H - 24) * r[key] / mx).toFixed(1); }).join(' ');
     return '<svg viewBox="0 0 ' + Wd + ' ' + H + '" width="100%" style="background:#0b1322;border:1px solid #22335a;border-radius:6px;margin-top:4px"><polyline fill="none" stroke="' + col + '" stroke-width="2" points="' + pts + '"/><text x="4" y="12" fill="#9fb4d8" font-size="10">' + label + ' · max ' + mx.toFixed(mx < 10 ? 2 : 0) + '</text><text x="14" y="' + (H - 2) + '" fill="#9fb4d8" font-size="10">' + rows[0].v.toFixed(0) + unit + '</text><text x="' + (Wd - 52) + '" y="' + (H - 2) + '" fill="#9fb4d8" font-size="10">' + rows[rows.length - 1].v.toFixed(0) + unit + '</text></svg>';
   }
-  var LOADOPT = { mat: 'steel', extra: 0, span: 0, cap: 2000, sf: 2 };
+  var LOADOPT = { mat: 'steel', extra: 0, span: 0, cap: 2000, sf: 2, dyn: false };
   function showLoads(idx) {
     var it = items()[idx], o = LOADOPT, res = loadsCheck(it, o), el = document.getElementById('aakMOload'); if (!el) return;
     if (!res) { el.innerHTML = '<div class="aakmw">Joint loads are worked out for hinges and slides (doors, lids, drawers, platforms). For linkages, test each link with Strength test.</div>'; return; }
@@ -48842,6 +48843,159 @@ const SurfPath = (function () {
     if (hinge) html += '<div class="aakmw"><b>Holding force at the handle needs a torque of up to ' + Math.max.apply(null, res.rows.map(function (r) { return r.hold; })).toFixed(1) + ' N·m</b><small>Needed to keep it still at an angle (a stay, friction hinge or gas strut). Zero means gravity does not swing it.</small></div>' + chart(res.rows, '°', 'F', 'Hinge force (N)', '#ffb454') + chart(res.rows, '°', 'hold', 'Holding torque (N·m)', '#7ecbff');
     else html += (res.tip != null ? '<div class="aakmw bad"><b>It tips down once pulled out ' + res.tip.toFixed(0) + ' mm</b><small>The weight is beyond the guides. Lengthen the guides or add a stop before this.</small></div>' : '<div class="aakmw ok"><b>Stays supported over the whole travel</b></div>') + chart(res.rows, 'mm', 'F', 'Guide load (N)', '#ffb454');
     el.innerHTML = html; try { el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { /* ignore */ }
+  }
+  // ---------------- PHYSICS: mass, inertia, friction, springs, dynamics (1 degree of freedom, per motion) ----------------
+  function baseState() { var f = mfeat(), i = f ? idxOf(f) : -1, c = st.doc._cache; return (c && i > 0 && c[i - 1] && c[i - 1].bodies) ? c[i - 1] : null; }
+  function baseBodies(keys) { var sx = baseState(), out = []; keys.forEach(function (k) { var b = (sx && sx.bodies.get(k)) || byKey(k); if (b && b.solid) out.push(b); }); return out; }
+  function groupProps(keys, rho) {
+    var V = 0, m1 = [0, 0, 0], S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], i, j;
+    baseBodies(keys).forEach(function (b) { CAD.solid.toPolys(b.solid).forEach(function (t) { var p = t.pts[0], q = t.pts[1], r = t.pts[2], vol = (p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])) / 6; V += vol;
+      for (i = 0; i < 3; i++) { m1[i] += vol * (p[i] + q[i] + r[i]) / 4; for (j = 0; j < 3; j++) S[i][j] += vol / 20 * (p[i] * p[j] + q[i] * q[j] + r[i] * r[j] + (p[i] + q[i] + r[i]) * (p[j] + q[j] + r[j])); } }); });
+    var c = V > 0 ? m1.map(function (x) { return x / V; }) : [0, 0, 0]; return { V: Math.abs(V), c: c, m1: m1, S: S, rho: rho, mass: rho * Math.abs(V) * 1e-9 };
+  }
+  function inertiaAbout(gp, o, n) {          // kg m^2 about the line through o (mm) with direction n
+    var So = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], i, j, tr = 0, nn = 0; n = v3.norm(n);
+    for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) So[i][j] = gp.S[i][j] - gp.m1[i] * o[j] - o[i] * gp.m1[j] + gp.V * o[i] * o[j];
+    for (i = 0; i < 3; i++) { tr += So[i][i]; for (j = 0; j < 3; j++) nn += n[i] * n[j] * So[i][j]; }
+    return gp.rho * (tr - nn) * 1e-15;
+  }
+  var PHYS = { fr: 0, k: 0, q0: null, c: 0, arm: 0, e: 0.25, push: 0, pin: 12 };
+  function phyOf(it) { return Object.assign({}, PHYS, it.phy || {}); }
+  function mechOf(it) {
+    var rot = it.kind === 'hinge' || it.kind === 'screw' || it.kind === 'crank' || it.kind === 'fourbar', rho = RHO[LOADOPT.mat] || 7850, base = solve(Object.assign({}, it, { val: 0 })), groups = [];
+    base.forEach(function (g) { var gp = groupProps(g.keys || [], rho); groups.push({ keys: g.keys, gp: gp, m: gp.mass, c0: gp.c, I: (rot && it.axis) ? inertiaAbout(gp, gp.c, it.axis) : 0 }); });
+    if (LOADOPT.extra > 0 && groups.length) { groups[0].m += LOADOPT.extra / 9.81; }
+    return { rot: rot, groups: groups, h: rot ? 1e-4 : 1e-5, toVal: function (q) { return rot ? q / D2R : q * 1000; }, toQ: function (v) { return rot ? v * D2R : v / 1000; } };
+  }
+  function poseSI(it, mech, q) {
+    var res = solve(Object.assign({}, it, { val: mech.toVal(q) })), out = [];
+    res.forEach(function (g, i) { var T = g.T, c0 = mech.groups[i].c0, c = v3.add(mv(T.R, c0), T.t); out.push({ c: c.map(function (x) { return x * 1e-3; }), R: T.R, T: T }); });
+    return out;
+  }
+  function kin(it, mech, q) {
+    var h = mech.h, a = poseSI(it, mech, q - h), b = poseSI(it, mech, q + h), z = poseSI(it, mech, q), n = it.axis ? v3.norm(it.axis) : [0, 0, 1], e = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]; e = v3.norm(v3.sub(e, v3.scale(n, v3.dot(e, n))));
+    return z.map(function (g, i) { var dc = v3.scale(v3.sub(b[i].c, a[i].c), 1 / (2 * h)), ph = mech.rot ? sgnAng(mv(a[i].R, e), mv(b[i].R, e), n) / (2 * h) : 0; return { c: g.c, dc: dc, dphi: ph }; });
+  }
+  function effM(it, mech, q) { var k = kin(it, mech, q), M = 0; k.forEach(function (g, i) { M += mech.groups[i].m * v3.dot(g.dc, g.dc) + mech.groups[i].I * g.dphi * g.dphi; }); return M; }
+  function dUdq(it, mech, q) { var h = mech.h, a = kin(it, mech, q - h), b = kin(it, mech, q + h), s = 0; a.forEach(function (g, i) { s += mech.groups[i].m * 9.81 * (b[i].c[2] - g.c[2]) / (2 * h); }); return s; }
+  function pushGen(it, mech, q) {     // generalised force of a steady push P (N) that opposes the motion on the slider / sliding part
+    var P0 = phyOf(it).push; if (!P0) return 0; var k = kin(it, mech, q), gi = it.kind === 'crank' ? 2 : 0, d = it.kind === 'crank' ? v3.norm(it.dir) : v3.norm(it.axis || [1, 0, 0]);
+    return -P0 * v3.dot(d, k[Math.min(gi, k.length - 1)].dc);
+  }
+  function qOther(it, mech, q, qd) { var p = phyOf(it), qs = p.k ? -(p.k * (mech.rot ? 1 / D2R : 1000)) * (q - mech.toQ(p.q0 != null ? p.q0 : it.lo || 0)) : 0; return -dUdq(it, mech, q) + qs - p.c * qd + pushGen(it, mech, q); }
+  function profile(u) { if (run.ease) return u < 0.5 ? [2 * u * u, 4 * u, 4] : [1 - Math.pow(-2 * u + 2, 2) / 2, 4 * (1 - u), -4]; return [u, 1, 0]; }
+  function effort(it) {
+    var mech = mechOf(it), p = phyOf(it), qlo = mech.toQ(it.lo || 0), qhi = mech.toQ(it.hi || 0), D = qhi - qlo, T = Math.max(0.3, run.secs), N = 80, rows = [], i, pk = { F: 0 }, peakPow = 0, sgn = Math.sign(D) || 1;
+    for (i = 0; i <= N; i++) {
+      var u = i / N, pr = profile(u), q = qlo + D * pr[0], qd = D * pr[1] / T, qdd = D * pr[2] / (T * T), M = effM(it, mech, q), dM = (effM(it, mech, q + mech.h * 5) - effM(it, mech, q - mech.h * 5)) / (10 * mech.h);
+      var Fd = M * qdd + 0.5 * dM * qd * qd - qOther(it, mech, q, qd) + (p.fr || 0) * sgn;      // drive effort (friction opposes motion; moving in +q direction when D>0)
+      rows.push({ t: u * T, F: Fd, v: mech.toVal(q), pw: Fd * qd }); if (Math.abs(Fd) > Math.abs(pk.F)) pk = { F: Fd, t: u * T, v: mech.toVal(q) }; peakPow = Math.max(peakPow, Math.abs(Fd * qd));
+    }
+    var ext = boxOf(it.bodies), ax = it.axis ? v3.norm(it.axis) : [0, 0, 1], R = 0; [ext.mn, ext.mx].forEach(function (a) { [ext.mn, ext.mx].forEach(function (b) { [ext.mn, ext.mx].forEach(function (c) { var d = v3.sub([a[0], b[1], c[2]], it.o || ext.c); d = v3.sub(d, v3.scale(ax, v3.dot(d, ax))); R = Math.max(R, v3.len(d)); }); }); });
+    var arm = p.arm > 0 ? p.arm : 0.8 * R;
+    return { rows: rows, peak: pk, power: peakPow, rot: mech.rot, arm: arm, R: R, mass: mech.groups.reduce(function (s, g) { return s + g.m; }, 0), T: T };
+  }
+  function letGo(it) {
+    var mech = mechOf(it), p = phyOf(it), qlo = mech.toQ(it.lo || 0), qhi = mech.toQ(it.hi || 0), lo = Math.min(qlo, qhi), hi = Math.max(qlo, qhi), q = mech.toQ(it.val || 0), qd = 0, t = 0, dt = 0.002, tr = [{ t: 0, q: q }], rest = 0, maxV = 0, impact = 0, hits = 0, still = false;
+    var acc = function (q1, qd1) { var M = effM(it, mech, q1), dM = (effM(it, mech, q1 + mech.h * 5) - effM(it, mech, q1 - mech.h * 5)) / (10 * mech.h); return (qOther(it, mech, q1, qd1) - 0.5 * dM * qd1 * qd1) / M; };
+    for (var s = 0; s < 7500; s++) {
+      var Mq = effM(it, mech, q), Fo = qOther(it, mech, q, qd), fr = p.fr || 0;
+      if (Math.abs(qd) < 1e-5 * (mech.rot ? 1 : 1e-1)) { if (Math.abs(Fo) <= fr + 1e-12) { qd = 0; rest += dt; if (rest > 0.4) break; t += dt; if (s % 8 === 0) tr.push({ t: t, q: q }); continue; } }
+      rest = 0;
+      var a1 = acc(q, qd) - Math.sign(qd || Fo) * fr / Mq; var q2 = q + qd * dt, qd2 = qd + a1 * dt;
+      if (fr && Math.sign(qd2) !== Math.sign(qd) && qd !== 0) qd2 = 0;
+      q = q2; qd = qd2; t += dt;
+      if (q > hi) { q = hi; if (qd > 0) { impact = Math.max(impact, Math.abs(qd)); hits++; qd = -p.e * qd; if (Math.abs(qd) < (mech.rot ? 0.05 : 0.002)) qd = 0; } }
+      if (q < lo) { q = lo; if (qd < 0) { impact = Math.max(impact, Math.abs(qd)); hits++; qd = -p.e * qd; if (Math.abs(qd) < (mech.rot ? 0.05 : 0.002)) qd = 0; } }
+      maxV = Math.max(maxV, Math.abs(qd)); if (s % 8 === 0) tr.push({ t: t, q: q });
+    }
+    var ext = boxOf(it.bodies), ax = it.axis ? v3.norm(it.axis) : [0, 0, 1], R = 0; [ext.mn, ext.mx].forEach(function (a) { [ext.mn, ext.mx].forEach(function (b) { [ext.mn, ext.mx].forEach(function (c) { var d = v3.sub([a[0], b[1], c[2]], it.o || ext.c); d = v3.sub(d, v3.scale(ax, v3.dot(d, ax))); R = Math.max(R, v3.len(d)); }); }); });
+    return { tr: tr, end: tr[tr.length - 1], t: t, rot: mech.rot, toVal: mech.toVal, maxV: maxV, impact: impact, hits: hits, tipImpact: mech.rot ? impact * R * 1e-3 : impact, tipMax: mech.rot ? maxV * R * 1e-3 : maxV, moved: Math.abs(tr[tr.length - 1].q - tr[0].q) > 1e-6 };
+  }
+  var free = { raf: 0, on: false };
+  function playFree(it, sim) {
+    cancelAnimationFrame(free.raf); free.on = true; var t0 = performance.now(), i = 0;
+    var step = function (now) { if (!free.on) return; var t = (now - t0) / 1000; while (i < sim.tr.length - 1 && sim.tr[i + 1].t <= t) i++; var a = sim.tr[i], b = sim.tr[Math.min(i + 1, sim.tr.length - 1)], f = b.t > a.t ? Math.min(1, (t - a.t) / (b.t - a.t)) : 0, q = a.q + (b.q - a.q) * f; it.manual = true; it.val = sim.toVal(q); applyNow(false); syncVals();
+      if (t < sim.t + 0.2) free.raf = requestAnimationFrame(step); else { free.on = false; it.manual = false; } };
+    free.raf = requestAnimationFrame(step);
+  }
+  function lineChart(rows, xk, yk, label, col, unit) {
+    var Wd = 330, H = 96, ys = rows.map(function (r) { return r[yk]; }), mn = Math.min.apply(null, ys.concat([0])), mx = Math.max.apply(null, ys.concat([1e-9])), x0 = rows[0][xk], x1 = rows[rows.length - 1][xk] || 1, sx = function (v) { return 14 + (Wd - 20) * (v - x0) / ((x1 - x0) || 1); }, sy = function (v) { return 8 + (H - 26) * (1 - (v - mn) / ((mx - mn) || 1)); };
+    var pts = rows.map(function (r) { return sx(r[xk]).toFixed(1) + ',' + sy(r[yk]).toFixed(1); }).join(' ');
+    return '<svg viewBox="0 0 ' + Wd + ' ' + H + '" width="100%" style="background:#0b1322;border:1px solid #22335a;border-radius:6px;margin-top:4px"><line x1="14" x2="' + (Wd - 6) + '" y1="' + sy(0).toFixed(1) + '" y2="' + sy(0).toFixed(1) + '" stroke="#33466b"/><polyline fill="none" stroke="' + col + '" stroke-width="2" points="' + pts + '"/><text x="4" y="10" fill="#9fb4d8" font-size="10">' + label + ' · ' + mn.toFixed(1) + ' to ' + mx.toFixed(1) + (unit || '') + '</text><text x="14" y="' + (H - 3) + '" fill="#9fb4d8" font-size="10">' + x0.toFixed(1) + 's</text><text x="' + (Wd - 40) + '" y="' + (H - 3) + '" fill="#9fb4d8" font-size="10">' + x1.toFixed(1) + 's</text></svg>';
+  }
+  function showEffort(idx) {
+    var it = items()[idx], el = document.getElementById('aakMOphy'); if (!el) return; var r = effort(it), pk = r.peak, rot = r.rot, unit = rot ? 'N·m' : 'N', hand = rot ? Math.abs(pk.F) / (r.arm * 1e-3) : Math.abs(pk.F), verdict = hand > 200 ? 'bad' : hand > 100 ? 'warn' : 'ok';
+    var tipTxt = it.kind === 'crank' || it.kind === 'fourbar' ? 'at the crank' : rot ? 'at the handle ' + r.arm.toFixed(0) + ' mm from the hinge' : 'at the handle';
+    el.innerHTML = '<div class="aakmw ' + verdict + '"><b>Effort to move it: ' + Math.abs(pk.F).toFixed(rot ? 2 : 1) + ' ' + unit + ' at its hardest (' + pk.v.toFixed(0) + it.unit + ', ' + pk.t.toFixed(1) + ' s)</b><small>' + (it.kind === 'crank' || it.kind === 'fourbar' ? 'Crank torque.' : 'Hand push ' + hand.toFixed(0) + ' N ' + tipTxt + '. ') + (hand > 200 ? ' Too heavy for one hand: add a gas strut, counterweight or slow the move.' : hand > 100 ? ' Noticeable: fine for occasional use.' : ' Easy.') + '</small></div>' +
+      '<div class="aakmw"><b>Moving mass ' + r.mass.toFixed(1) + ' kg</b><small>Includes gravity, the inertia of speeding up and slowing down in ' + r.T.toFixed(1) + ' s, friction, spring and damper. Peak power ' + r.power.toFixed(1) + ' W.</small></div>' + lineChart(r.rows, 't', 'F', 'Effort (' + unit + ') over the move', '#ffb454', '');
+    try { el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { /* ignore */ }
+  }
+  function showLetGo(idx) {
+    pause(); var it = items()[idx], el = document.getElementById('aakMOphy'); if (!el) return; var sim = letGo(it), un = it.unit, e = sim.toVal(sim.end.q);
+    if (!sim.moved) { el.innerHTML = '<div class="aakmw ok"><b>It stays where it is</b><small>Gravity, springs and friction balance: nothing pushes it. Tilt the model or add a spring / lower friction to see it move.</small></div>'; return; }
+    el.innerHTML = '<div class="aakmw ' + (sim.tipImpact > 1.5 ? 'bad' : sim.tipImpact > 0.5 ? 'warn' : 'ok') + '"><b>Let go: it ends at ' + e.toFixed(0) + un + ' after ' + sim.t.toFixed(1) + ' s</b><small>Fastest ' + sim.tipMax.toFixed(2) + ' m/s at its edge. Hits the stop ' + sim.hits + ' time' + (sim.hits === 1 ? '' : 's') + ', hardest at ' + sim.tipImpact.toFixed(2) + ' m/s' + (sim.tipImpact > 1.5 ? ': that slams. Add a damper or soft stop.' : '.') + '</small></div>' + lineChart(sim.tr.map(function (r) { return { t: r.t, v: sim.toVal(r.q) }; }), 't', 'v', 'Position (' + un + ') after release', '#7ecbff', '');
+    playFree(it, sim);
+  }
+  // ---------------- LINKAGE PIN LOADS: planar Newton-Euler on every link, along the motion ----------------
+  function solveLin(A, b) {
+    var n = b.length, M = A.map(function (r, i) { return r.concat([b[i]]); }), i, j, k;
+    for (i = 0; i < n; i++) { var p = i; for (j = i + 1; j < n; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j; if (Math.abs(M[p][i]) < 1e-12) throw new Error('singular'); var tmp = M[i]; M[i] = M[p]; M[p] = tmp; for (j = i + 1; j < n; j++) { var f = M[j][i] / M[i][i]; for (k = i; k <= n; k++) M[j][k] -= f * M[i][k]; } }
+    var x = new Array(n); for (i = n - 1; i >= 0; i--) { var s = M[i][n]; for (j = i + 1; j < n; j++) s -= M[i][j] * x[j]; x[i] = s / M[i][i]; } return x;
+  }
+  function linkLoads(it) {
+    var mech = mechOf(it), p = phyOf(it), n = v3.norm(it.axis), e1 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]; e1 = v3.norm(v3.sub(e1, v3.scale(n, v3.dot(e1, n)))); var e2 = v3.cross(n, e1),
+      pr = function (v) { return [v3.dot(v, e1), v3.dot(v, e2)]; }, cr = function (a, b) { return a[0] * b[1] - a[1] * b[0]; }, g3 = [0, 0, -9.81], g = pr(g3), outOfPlane = Math.abs(v3.dot(g3, n)) / 9.81,
+      qlo = mech.toQ(it.lo || 0), qhi = mech.toQ(it.hi || 0), D = qhi - qlo, T = Math.max(0.3, run.secs), N = 60, rows = [], dt = T / 400, isCS = it.kind === 'crank', G = mech.groups, m = G.map(function (x) { return x.m; }), I = G.map(function (x) { return x.I; }), i;
+    var pin = function (poses, gi, p0) { var T0 = poses[gi].T; return pr(v3.scale(v3.add(mv(T0.R, p0), T0.t), 1e-3)); };
+    var e0 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]; e0 = v3.norm(v3.sub(e0, v3.scale(n, v3.dot(e0, n))));
+    var ang = function (a, b, gi) { return sgnAng(mv(a[gi].R, e0), mv(b[gi].R, e0), n); };
+    for (i = 0; i <= N; i++) {
+      var u = i / N, pf = profile(u), q = qlo + D * pf[0], qd = D * pf[1] / T, qdd = D * pf[2] / (T * T);
+      var P0 = poseSI(it, mech, q), Pm = poseSI(it, mech, q - qd * dt), Pp = poseSI(it, mech, q + qd * dt);   // positions a short time before/after (the motion's own speed)
+      var Pm2 = poseSI(it, mech, q - qd * dt + 0), acc = P0.map(function (g, gi) { var a = v3.scale(v3.sub(v3.add(Pm[gi].c, Pp[gi].c), v3.scale(g.c, 2)), 1 / (dt * dt)); var al = (ang(P0, Pp, gi) - ang(Pm, P0, gi)) / (dt * dt); return { a: pr(a), al: al }; });
+      // account for the eased acceleration: add c' * qdd (the finite difference above uses constant speed qd)
+      var kk = kin(it, mech, q); acc.forEach(function (x, gi) { var d = pr(kk[gi].dc); x.a = [x.a[0] + d[0] * qdd, x.a[1] + d[1] * qdd]; x.al += kk[gi].dphi * qdd; });
+      var c = P0.map(function (g) { return pr(g.c); }), A = pin(P0, 1, it.A), B = pin(P0, 1, it.B), O = pr(v3.scale(it.o, 1e-3)), O2 = it.o2 ? pr(v3.scale(it.o2, 1e-3)) : null, sub = function (a, b) { return [a[0] - b[0], a[1] - b[1]]; };
+      var Ac = pin(P0, 0, it.A); if (isCS) { B = pin(P0, 1, it.B); }
+      var rows12 = [], Mx = [], bx = [], row = function (coefs, rhs) { var r = new Array(isCS ? 8 : 9).fill(0); Object.keys(coefs).forEach(function (k) { r[+k] = coefs[k]; }); Mx.push(r); bx.push(rhs); };
+      // unknown order: 0 FOx 1 FOy 2 FAx 3 FAy 4 FBx 5 FBy then (crank-slider) 6 N 7 tau | (four-bar) 6 FO2x 7 FO2y 8 tau
+      var a1 = acc[0].a, a2 = acc[1].a, a3 = acc[2].a, rO = sub(O, c[0]), rA1 = sub(Ac, c[0]), rA2 = sub(A, c[1]), rB2 = sub(B, c[1]);
+      row({ 0: 1, 2: 1 }, m[0] * a1[0] - m[0] * g[0]); row({ 1: 1, 3: 1 }, m[0] * a1[1] - m[0] * g[1]);
+      var tauIdx = isCS ? 7 : 8, co = {}; co[0] = -rO[1]; co[1] = rO[0]; co[2] = -rA1[1]; co[3] = rA1[0]; co[tauIdx] = 1; row(co, I[0] * acc[0].al);
+      row({ 2: -1, 4: 1 }, m[1] * a2[0] - m[1] * g[0]); row({ 3: -1, 5: 1 }, m[1] * a2[1] - m[1] * g[1]);
+      var co2 = {}; co2[2] = rA2[1]; co2[3] = -rA2[0]; co2[4] = -rB2[1]; co2[5] = rB2[0]; row(co2, I[1] * acc[1].al);
+      if (isCS) {
+        var d = pr(v3.norm(it.dir)), dp = [-d[1], d[0]], Fp = p.push || 0;                      // slider: -FB + N*dperp - Fp*d + m g = m a
+        row({ 4: -1, 6: dp[0] }, m[2] * a3[0] - m[2] * g[0] + Fp * d[0]); row({ 5: -1, 6: dp[1] }, m[2] * a3[1] - m[2] * g[1] + Fp * d[1]);
+      } else {
+        var rB3 = sub(B, c[2]), rO2 = sub(O2, c[2]);                                              // rocker: -FB + FO2 + m g = m a
+        row({ 4: -1, 6: 1 }, m[2] * a3[0] - m[2] * g[0]); row({ 5: -1, 7: 1 }, m[2] * a3[1] - m[2] * g[1]);
+        var co3 = {}; co3[4] = rB3[1]; co3[5] = -rB3[0]; co3[6] = -rO2[1]; co3[7] = rO2[0]; row(co3, I[2] * acc[2].al);
+      }
+      var x; try { x = solveLin(Mx, bx); } catch (er) { return { err: 'The links are in a position where the forces cannot be worked out (a dead-centre or a locked pose). Reduce the range a little.' }; }
+      var Fo = Math.hypot(x[0], x[1]), Fa = Math.hypot(x[2], x[3]), Fb = Math.hypot(x[4], x[5]), tau = isCS ? x[7] : x[8];
+      rows.push({ v: mech.toVal(q), t: u * T, FO: Fo, FA: Fa, FB: Fb, N: isCS ? Math.abs(x[6]) : Math.hypot(x[6], x[7]), tau: Math.abs(tau), pw: Math.abs(tau * qd) });
+    }
+    var mx = function (k) { return Math.max.apply(null, rows.map(function (r) { return r[k]; })); };
+    return { rows: rows, peak: { FO: mx('FO'), FA: mx('FA'), FB: mx('FB'), N: mx('N'), tau: mx('tau'), pw: mx('pw') }, mass: m.reduce(function (s, x) { return s + x; }, 0), outOfPlane: outOfPlane, cs: isCS, T: T };
+  }
+  function multiChart(rows, xk, ser, title) {
+    var Wd = 330, H = 104, mxv = 1e-9; ser.forEach(function (s) { rows.forEach(function (r) { mxv = Math.max(mxv, r[s.k]); }); });
+    var x0 = rows[0][xk], x1 = rows[rows.length - 1][xk], sx = function (v) { return 14 + (Wd - 20) * (v - x0) / ((x1 - x0) || 1); }, sy = function (v) { return 14 + (H - 34) * (1 - v / mxv); };
+    return '<svg viewBox="0 0 ' + Wd + ' ' + H + '" width="100%" style="background:#0b1322;border:1px solid #22335a;border-radius:6px;margin-top:4px">' + ser.map(function (s) { return '<polyline fill="none" stroke="' + s.col + '" stroke-width="2" points="' + rows.map(function (r) { return sx(r[xk]).toFixed(1) + ',' + sy(r[s.k]).toFixed(1); }).join(' ') + '"/>'; }).join('') +
+      '<text x="4" y="10" fill="#9fb4d8" font-size="10">' + title + ' · max ' + mxv.toFixed(mxv < 10 ? 2 : 0) + '</text>' + ser.map(function (s, i) { return '<text x="' + (14 + i * 78) + '" y="' + (H - 3) + '" fill="' + s.col + '" font-size="10">━ ' + s.label + '</text>'; }).join('') + '</svg>';
+  }
+  function showLinkLoads(idx) {
+    var it = items()[idx], el = document.getElementById('aakMOphy'); if (!el) return; var r = linkLoads(it), pd = phyOf(it).pin, shear = function (F) { return F / (2 * Math.PI * pd * pd / 4); }, mat = { steel: 235, alu: 150, wood: 25, plastic: 30 }[LOADOPT.mat] || 235, allow = 0.6 * mat;
+    if (r.err) { el.innerHTML = '<div class="aakmw bad"><b>' + r.err + '</b></div>'; return; }
+    var pins = [['Crank pivot', r.peak.FO], ['Crank pin', r.peak.FA], [it.kind === 'crank' ? 'Slider pin' : 'Rocker pin', r.peak.FB]], worst = Math.max.apply(null, pins.map(function (x) { return x[1]; })), st1 = shear(worst), ok = st1 <= allow;
+    el.innerHTML = '<div class="aakmw ' + (ok ? 'ok' : 'bad') + '"><b>Biggest pin load ' + Math.round(worst) + ' N: a ' + pd + ' mm pin is stressed to ' + st1.toFixed(st1 < 10 ? 2 : 0) + ' MPa in shear (' + (ok ? 'OK' : 'TOO HIGH') + ', safe about ' + allow.toFixed(0) + ' MPa)</b><small>Double shear. Change the pin size under Physics.' + (ok ? '' : ' Use a bigger or stronger pin.') + '</small></div>' +
+      pins.map(function (x) { return '<div class="aakmw"><b>' + x[0] + ': up to ' + Math.round(x[1]) + ' N</b></div>'; }).join('') +
+      (r.cs ? '<div class="aakmw"><b>Slider presses on its guide with up to ' + Math.round(r.peak.N) + ' N</b><small>Make the guide long enough and strong enough for this.</small></div>' : '<div class="aakmw"><b>Rocker pivot: up to ' + Math.round(r.peak.N) + ' N</b></div>') +
+      '<div class="aakmw"><b>Crank torque up to ' + r.peak.tau.toFixed(2) + ' N·m (' + r.peak.pw.toFixed(1) + ' W)</b><small>Moving mass ' + r.mass.toFixed(1) + ' kg over ' + r.T.toFixed(1) + ' s' + (r.outOfPlane > 0.5 ? '. Weight mostly acts across the plane of motion: the frame carries that and it is not counted here.' : '.') + '</small></div>' +
+      multiChart(r.rows, 'v', [{ k: 'FO', label: 'pivot', col: '#ffb454' }, { k: 'FA', label: 'crank pin', col: '#7ecbff' }, { k: 'FB', label: it.kind === 'crank' ? 'slider pin' : 'rocker pin', col: '#5fd08a' }], 'Pin loads (N) vs crank angle (' + it.unit + ')') + multiChart(r.rows, 'v', [{ k: 'tau', label: 'torque N·m', col: '#ff9d9d' }], 'Crank torque vs angle');
+    try { el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { /* ignore */ }
   }
   // ---------------- panel ----------------
   var panel = null;
@@ -48861,12 +49015,13 @@ const SurfPath = (function () {
         '<div class="r"><span>From</span><input type="number" data-lo="' + i + '" value="' + (+it.lo).toFixed(0) + '"><span>to</span><input type="number" data-hi="' + i + '" value="' + (+it.hi).toFixed(0) + '"><span>' + it.unit + '</span>' + (it.kind === 'hinge' || it.kind === 'slide' ? '<button class="b" data-flip="' + i + '">Flip direction</button>' : '') + (it.kind === 'screw' ? '<span>pitch</span><input type="number" data-pitch="' + i + '" value="' + (it.pitch || 5) + '"><span>mm</span>' : '') + '</div>' +
         '<div class="r"><span>Now</span><input type="range" min="' + it.lo + '" max="' + it.hi + '" step="any" value="' + (it.val || 0) + '" data-val="' + i + '" style="flex:1"><span data-vl="' + i + '">' + (+it.val || 0).toFixed(0) + it.unit + '</span></div>' +
         (it.o ? '<details><summary style="cursor:pointer">Fine-tune pivot points (mm)</summary>' + ['o', 'A', 'B', 'o2'].filter(function (k) { return it[k]; }).map(function (k) { return '<div class="r"><span style="width:70px">' + ({ o: 'Pivot', A: 'Crank pin', B: 'Rod end', o2: 'Rocker pivot' }[k]) + '</span>' + [0, 1, 2].map(function (j) { return '<input type="number" step="any" data-pin="' + i + ':' + k + ':' + j + '" value="' + (+it[k][j]).toFixed(1) + '" style="width:62px">'; }).join('') + '</div>'; }).join('') + '</details>' : '') +
+        '<details><summary style="cursor:pointer">Physics: friction, spring, damper</summary>' + (function () { var p = phyOf(it), rot = it.kind !== 'slide' && it.kind !== 'telescope'; return '<div class="r"><span>Friction</span><input type="number" step="any" data-phy="' + i + ':fr" value="' + p.fr + '"><span>' + (rot ? 'N·m' : 'N') + '</span></div><div class="r"><span>Spring</span><input type="number" step="any" data-phy="' + i + ':k" value="' + p.k + '"><span>' + (rot ? 'N·m per °' : 'N per mm') + '</span><span>rests at</span><input type="number" step="any" data-phy="' + i + ':q0" value="' + (p.q0 != null ? p.q0 : (it.lo || 0)) + '"><span>' + it.unit + '</span></div><div class="r"><span>Damper</span><input type="number" step="any" data-phy="' + i + ':c" value="' + p.c + '"><span>' + (rot ? 'N·m·s/rad' : 'N·s/m') + '</span><span>bounce</span><input type="number" step="0.05" min="0" max="0.95" data-phy="' + i + ':e" value="' + p.e + '"></div>' + (rot && it.kind !== 'crank' && it.kind !== 'fourbar' ? '<div class="r"><span>Handle distance</span><input type="number" step="any" data-phy="' + i + ':arm" value="' + p.arm + '"><span>mm from hinge (0 = auto)</span></div>' : '') + (it.kind === 'crank' || it.kind === 'fourbar' ? '<div class="r"><span>Pin diameter</span><input type="number" step="any" data-phy="' + i + ':pin" value="' + p.pin + '"><span>mm</span></div>' : '') + (it.kind === 'crank' || it.kind === 'slide' ? '<div class="r"><span>Push against it</span><input type="number" step="any" data-phy="' + i + ':push" value="' + p.push + '"><span>N along the slide</span></div>' : '') + '<div class="r"><button class="b" data-eff="' + i + '">Effort to move it</button>' + (it.kind === 'crank' || it.kind === 'fourbar' ? '<button class="b" data-link="' + i + '">Check pin loads</button>' : '') + '<button class="b" data-let="' + i + '">Let go</button></div>'; })() + '</details>' +
         (it.kind === 'hinge' || it.kind === 'slide' ? '<div class="r"><button class="b" data-fixed="' + i + '">' + (it.fixedKeys ? 'Fixed part set ✓' : 'Pick fixed part (for stop-on-hit)') + '</button><button class="b" data-loads="' + i + '">Check joint loads</button></div>' : '') + '</div>';
     });
     if (its.length) h += '<div class="r"><button class="b ' + (run.playing ? 'on' : '') + '" data-a="play">' + (run.playing ? '⏸ Pause' : '▶ Play') + '</button><button class="b" data-a="reset">⟲ Reset</button><button class="b" data-a="keep">Keep this pose</button><button class="b" data-a="rec">● Record video</button></div>' +
       '<div class="r"><span>Time</span><input type="number" data-secs value="' + run.secs + '"><span>s</span><select data-mode><option value="pingpong"' + (run.mode === 'pingpong' ? ' selected' : '') + '>Back and forth</option><option value="loop"' + (run.mode === 'loop' ? ' selected' : '') + '>Repeat</option><option value="once"' + (run.mode === 'once' ? ' selected' : '') + '>Once</option></select><label><input type="checkbox" data-ease' + (run.ease ? ' checked' : '') + '> smooth</label></div>' +
       '<div class="r"><input type="range" min="0" max="1" step="0.001" value="' + run.t + '" id="aakMOt" style="flex:1"></div><div class="r"><label><input type="checkbox" data-stop' + (run.stopHit ? ' checked' : '') + '> stop when a moving part hits its fixed part</label></div>' +
-      '<div class="r"><span>Weight of</span><select data-mat>' + Object.keys(RHO).map(function (k) { return '<option' + (LOADOPT.mat === k ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select><span>extra load</span><input type="number" data-extra value="' + LOADOPT.extra + '"><span>N</span></div><div class="r"><span>hinge spacing</span><input type="number" data-span value="' + LOADOPT.span + '" title="0 = auto"><span>fastener N</span><input type="number" data-cap value="' + LOADOPT.cap + '"></div><div id="aakMOload"></div>';
+      '<div class="r"><span>Weight of</span><select data-mat>' + Object.keys(RHO).map(function (k) { return '<option' + (LOADOPT.mat === k ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select><span>extra load</span><input type="number" data-extra value="' + LOADOPT.extra + '"><span>N</span></div><div class="r"><span>hinge spacing</span><input type="number" data-span value="' + LOADOPT.span + '" title="0 = auto"><span>fastener N</span><input type="number" data-cap value="' + LOADOPT.cap + '"></div><div class="r"><label><input type="checkbox" data-dyn' + (LOADOPT.dyn ? ' checked' : '') + '> include speeding up and slowing down (uses the Time above)</label></div><div id="aakMOload"></div><div id="aakMOphy"></div>';
     panel.innerHTML = h; wire();
   }
   function wire() {
@@ -48881,6 +49036,11 @@ const SurfPath = (function () {
     q('[data-flip]').forEach(function (b) { b.onclick = function () { var it = its[+b.dataset.flip]; it.axis = v3.scale(it.axis, -1); applyNow(); }; });
     q('[data-val]').forEach(function (c) { c.oninput = function () { var it = its[+c.dataset.val]; pause(); it.manual = true; it.val = +c.value; var l = panel.querySelector('[data-vl="' + c.dataset.val + '"]'); if (l) l.textContent = it.val.toFixed(0) + it.unit; applyNow(true); P.redraw && P.redraw(); }; c.onchange = function () { its[+c.dataset.val].manual = false; }; });
     q('[data-fixed]').forEach(function (b) { b.onclick = async function () { var i = +b.dataset.fixed, r = await pickMany('Click the fixed part(s) this moves against, then Done.'); if (r && r.bodies.length) { its[i].fixedKeys = r.bodies; render(); } }; });
+    q('[data-phy]').forEach(function (c) { c.onchange = function () { var z = c.dataset.phy.split(':'), it = its[+z[0]]; it.phy = it.phy || {}; it.phy[z[1]] = +c.value; }; });
+    q('[data-link]').forEach(function (b) { b.onclick = function () { showLinkLoads(+b.dataset.link); }; });
+    q('[data-eff]').forEach(function (b) { b.onclick = function () { showEffort(+b.dataset.eff); }; });
+    q('[data-let]').forEach(function (b) { b.onclick = function () { showLetGo(+b.dataset.let); }; });
+    var dy = panel.querySelector('[data-dyn]'); if (dy) dy.onchange = function () { LOADOPT.dyn = dy.checked; };
     q('[data-loads]').forEach(function (b) { b.onclick = function () { showLoads(+b.dataset.loads); }; });
     var a = function (n) { return panel.querySelector('[data-a="' + n + '"]'); };
     if (a('play')) { a('play').onclick = function () { run.playing ? pause() : play(); }; a('reset').onclick = reset;
@@ -48893,7 +49053,7 @@ const SurfPath = (function () {
     var t = panel.querySelector('#aakMOt'); if (t) t.oninput = function () { pause(); run.t = +t.value; setT(run.t, true); syncVals(); P.redraw && P.redraw(); };
     [['mat', 'mat', String], ['extra', 'extra', Number], ['span', 'span', Number], ['cap', 'cap', Number]].forEach(function (z) { var el = panel.querySelector('[data-' + z[0] + ']'); if (el) el.onchange = function () { LOADOPT[z[1]] = z[2](el.value) || (z[2] === Number ? 0 : el.value); }; });
   }
-  G.AakarMotion = { open: open, items: items, solve: solve, play: play, pause: pause, reset: reset, setT: setT, loads: function (i, o) { Object.assign(LOADOPT, o || {}); P = P || G.PRISM; st = P.st; return loadsCheck(items()[i], LOADOPT); }, _add: function (it) { P = P || G.PRISM; st = P.st; var f = mfeat(true); f.params.items.push(it); applyNow(); return it; }, _run: run, _addPreset: function (id) { return addPreset(PRE.find(function (p) { return p.id === id; })); }, _pick: pickMany };
+  G.AakarMotion = { open: open, items: items, solve: solve, play: play, pause: pause, reset: reset, setT: setT, loads: function (i, o) { Object.assign(LOADOPT, o || {}); P = P || G.PRISM; st = P.st; return loadsCheck(items()[i], LOADOPT); }, _add: function (it) { P = P || G.PRISM; st = P.st; var f = mfeat(true); f.params.items.push(it); applyNow(); return it; }, _run: run, _effort: function (i) { P = P || G.PRISM; st = P.st; return effort(items()[i]); }, _letgo: function (i) { P = P || G.PRISM; st = P.st; return letGo(items()[i]); }, _link: function (i) { P = P || G.PRISM; st = P.st; return linkLoads(items()[i]); }, _showLink: showLinkLoads, _showEffort: showEffort, _showLetGo: showLetGo, _addPreset: function (id) { return addPreset(PRE.find(function (p) { return p.id === id; })); }, _pick: pickMany };
   (function reg() {
     var PP = G.PRISM; if (!PP || !PP.addGroup) return setTimeout(reg, 400); if (reg.done) return; reg.done = 1;
     var items0 = [['motion', 'Motion', open, 'Make a part move: door on a hinge, drawer, lid, sliding door, lift, telescoping arm, screw, crank-slider, four-bar. Play it, record a video, and see the load on the hinges or guides at every position', '<path d="M5 18V6"/><path d="M5 18l12-5"/><path d="M5 18l9-10" opacity=".5"/><path d="M17 13l3-1M14 8l2-2" />']];
@@ -64967,13 +65127,14 @@ new MutationObserver(later).observe(document.documentElement,{childList:true,sub
 
     /* ---------- mark & cut for a notched (cut) stringer: flat board, frame = board edges ---------- */
     function cutGeo(c) {
-      var sin = Math.sin(c.th), cos = Math.cos(c.th), tan = Math.tan(c.th), p = Math.hypot(c.r, c.g), n = c.n, i, nos = [], ins = [];
-      for (i = 0; i < n; i++) nos.push([i * p + c.r * sin, c.sw]);
-      for (i = 0; i < n - 1; i++) ins.push([(i + 1) * p, c.T]);
-      var Lb = (n - 1) * p + c.r * sin, outline = [[0, c.T]];
+      var sin = Math.sin(c.th), cos = Math.cos(c.th), tan = Math.tan(c.th), p = Math.hypot(c.r, c.g), n = c.n, i, nos = [], ins = [], tt = Math.min(c.tt || 0, c.r * 0.9), s0 = tt * sin;
+      /* tread tops are one riser apart, so the first riser is cut r - tt and the whole board starts s0 = tt*sin(th) further along */
+      for (i = 0; i < n; i++) nos.push([i * p + c.r * sin - s0, c.sw]);
+      for (i = 0; i < n - 1; i++) ins.push([(i + 1) * p - s0, c.T]);
+      var Lb = (n - 1) * p + c.r * sin - s0, footTop = [0, c.T + tt * cos], footU = (c.T + tt / cos) / tan - s0, outline = [footTop];
       for (i = 0; i < n; i++) { outline.push(nos[i]); if (i < n - 1) outline.push(ins[i]); }
-      outline.push([(n - 1) * p - c.T * tan, 0], [c.T / tan, 0]);
-      return { p: p, Lb: Lb, nos: nos, ins: ins, outline: outline, sin: sin, cos: cos, tan: tan, foot: [c.T / tan, 0], topB: [(n - 1) * p - c.T * tan, 0], first: c.r * sin };
+      outline.push([(n - 1) * p - c.T * tan - s0, 0], [footU, 0]);
+      return { p: p, Lb: Lb, nos: nos, ins: ins, outline: outline, sin: sin, cos: cos, tan: tan, foot: [footU, 0], footTop: footTop, topB: [(n - 1) * p - c.T * tan - s0, 0], first: c.r * sin - s0, firstRiser: c.r - tt };
     }
     function cutSVG(c, G, o) {
       var fs = o.fs, mir = o.mirror, p = Painter(fs, mir), T = p.T, ln = p.ln, poly = p.poly, pl = p.pl, X = p.X, Y = p.Y, n = c.n, i, sw = c.sw;
@@ -64983,7 +65144,7 @@ new MutationObserver(later).observe(document.documentElement,{childList:true,sub
       (function () {
         var tb = G.topB, nt = G.nos[n - 1], wTop = Math.abs(nt[0] - tb[0]), wFoot = G.foot[0], ln2 = function (a, b) { p.out.push('<line x1="' + f1(X(a[0])) + '" y1="' + f1(Y(a[1])) + '" x2="' + f1(X(b[0])) + '" y2="' + f1(Y(b[1])) + '" stroke="#ff4d4d" stroke-width="2.6" stroke-linecap="round" vector-effect="non-scaling-stroke"/>'); },
           tx = function (u, v, t, an) { p.out.push('<text x="' + f1(X(u)) + '" y="' + f1(Y(v)) + '" font-size="' + f1(fs * 0.72) + '" fill="#ff9a9a" text-anchor="' + (an || 'middle') + '" style="paint-order:stroke;stroke:#0b0f14;stroke-width:3px">' + t + '</text>'); };
-        ln2(nt, tb); ln2([0, c.T], G.foot);
+        ln2(nt, tb); ln2(G.footTop, G.foot);
         if (wTop > 3 * fs) tx((nt[0] + tb[0]) / 2 + 0.15 * wTop, sw * 0.18, 'offcut', 'middle');
         if (wFoot > 3 * fs) tx(wFoot * 0.28, c.T * 0.2, 'offcut', 'middle');
       })();
@@ -64998,7 +65159,7 @@ new MutationObserver(later).observe(document.documentElement,{childList:true,sub
       }
       T(-0.8 * fs, rowT + 0.9 * fs, 'top edge: nosing marks', 'cap', 'end'); T(-0.8 * fs, rowB, 'inside corners', 'cap', 'end');
       T(0, rowT + 5.9 * fs, '◀ BOTTOM END (floor end of the stair)', 'cap', 'start'); T(G.Lb, rowT + 5.9 * fs, 'TOP END (upper floor) ▶', 'cap', 'end');
-      ln(0, c.T, 0, -0.2 * fs, 'ext');
+      ln(0, G.footTop[1], 0, -0.2 * fs, 'ext');
       // throat dimension and step 1 cut lengths
       var xr = G.Lb + 1.8 * fs; ln(G.Lb, 0, xr + 0.4 * fs, 0, 'ext'); ln(G.Lb, sw, xr + 0.4 * fs, sw, 'ext'); ln(xr, 0, xr, sw, 'dl'); p.arrow(xr, 0, 0, -1, p.as); p.arrow(xr, sw, 0, 1, p.as); T(xr + 0.7 * fs, sw / 2 - 0.3 * fs, 'board ' + LN(sw), 'dim', 'start');
             var hxl = function (a, b, cls) { p.out.push('<line class="hx ' + cls + '" x1="' + f1(X(a[0])) + '" y1="' + f1(Y(a[1])) + '" x2="' + f1(X(b[0])) + '" y2="' + f1(Y(b[1])) + '"/>'); };
@@ -65219,6 +65380,7 @@ new MutationObserver(later).observe(document.documentElement,{childList:true,sub
         '<div><h5 style="margin-top:8px">How to mark and cut</h5><div class="box"><table><tr><th>#</th><th>What to do</th><th>Measure</th></tr>' +
         '<tr><td>1</td><td style="text-align:left">Straight board (its top edge carries the nosing marks)</td><td>' + LU(G.Lb) + ' × ' + LU(c.sw) + '</td></tr>' +
         '<tr><td>2</td><td style="text-align:left">First nosing mark, from the foot (bottom) end</td><td>' + LU(G.first) + '</td></tr>' +
+        (G.firstRiser < c.r - 0.05 ? '<tr><td></td><td style="text-align:left">First riser cut (one tread thickness shorter, so every tread top is one riser apart)</td><td>' + LU(G.firstRiser) + '</td></tr>' : '') +
         '<tr><td>3</td><td style="text-align:left">Next marks along the top edge (pitch distance)</td><td>every ' + LU(G.p) + '</td></tr>' +
         '<tr><td>4</td><td style="text-align:left">Framing square at each mark: riser</td><td>' + LU(c.r) + '</td></tr>' +
         '<tr><td>5</td><td style="text-align:left">Framing square at each mark: going (tread)</td><td>' + LU(c.g) + '</td></tr>' +
@@ -65469,10 +65631,12 @@ new MutationObserver(later).observe(document.documentElement,{childList:true,sub
           X0 = st ? lipS + v.tt / (2 * Math.tan(th)) : dxw;
         }
         if (st && !hh) {                                         /* ---------- notched stringer ---------- */
-          T = v.sw - r * tc; var m = r / g, xf = (T / tc) / m, prof = [[0, 0]];
-          for (i = 0; i < n; i++) { prof.push([i * g, (i + 1) * r]); if (i < n - 1) prof.push([(i + 1) * g, (i + 1) * r]); }
-          poly = prof.concat([[R, (n - 1) * r - T / tc], [xf, 0]]);
-          sv.poly(poly, true, 'o', 'fl'); for (i = 1; i < n; i++) sv.rect((i - 1) * g - v.ov, i * r, g + v.ov, v.tt, 'c', 'fb');
+          /* every tread TOP is exactly one riser apart: floor -> tread 1 = r, ... , last tread -> landing top = r.
+             so each tread sits one board thickness (tt) below its nominal level and the first riser cut on the stringer is r - tt */
+          T = v.sw - r * tc; var m = r / g, tt0 = Math.min(v.tt, r * 0.9), xf = (T / tc + tt0) / m, prof = [[0, 0]];
+          for (i = 0; i < n; i++) { prof.push([i * g, (i + 1) * r - tt0]); if (i < n - 1) prof.push([(i + 1) * g, (i + 1) * r - tt0]); }
+          poly = prof.concat([[R, (n - 1) * r - tt0 - T / tc], [xf, 0]]);
+          sv.poly(poly, true, 'o', 'fl'); for (i = 1; i < n; i++) sv.rect((i - 1) * g - v.ov, i * r - tt0, g + v.ov, v.tt, 'c', 'fb');
           sv.line(-300 * K, 0, R + 300 * K, 0, 'g'); sv.line(R, n * r, R + 400 * K, n * r, 'g');
           var k4 = Math.max(1, n - 3); sv.dim(0, 0, 0, H, 'total rise ' + L(H), 300 * K); sv.dim(0, 0, R, 0, 'total run ' + L(R), -120 * K); sv.dim((k4 - 1) * g, k4 * r, k4 * g, k4 * r, 'going ' + L(g), 140 * K); sv.dim((k4 - 1) * g, (k4 - 1) * r, (k4 - 1) * g, k4 * r, 'riser ' + L(r), -140 * K);
           sv.arc(0, 0, 500 * K, 0, thd, 'k'); sv.text(560 * K, 90 * K, thd.toFixed(1) + '°', { c: 'hl', a: 'start' });
@@ -65505,11 +65669,11 @@ new MutationObserver(later).observe(document.documentElement,{childList:true,sub
         var sc = { boxes: [], plates: [] };
         var box = function (x0, x1, yy0, yy1, z0, z1, c, nm) { sc.boxes.push([x0, x1, yy0, yy1, z0, z1, c, nm]); var Pt = [[x0, yy0, z0], [x1, yy0, z0], [x1, yy1, z0], [x0, yy1, z0], [x0, yy0, z1], [x1, yy0, z1], [x1, yy1, z1], [x0, yy1, z1]].map(function (a) { return pr(a[0], a[1], a[2]); }); [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]].forEach(function (e) { wire(Pt[e[0]], Pt[e[1]], c); }); };
         var plates = function (pg) { sc.plates.push([pg, 0, v.st], [pg, w - v.st, w]); [0, w - v.st].forEach(function (yy) { var pp = pg.map(function (a) { return pr(a[0], yy, a[1]); }), pq = pg.map(function (a) { return pr(a[0], yy + v.st, a[1]); }); iso.poly(pp, true, 'o'); iso.poly(pq, true, 'o'); }); };
-        if (st && !hh) { for (i = 1; i < n; i++) box((i - 1) * g - v.ov, i * g, 0, w, i * r, i * r + v.tt, 'c'); plates(poly); }
+        if (st && !hh) { for (i = 1; i < n; i++) box((i - 1) * g - v.ov, i * g, 0, w, i * r - Math.min(v.tt, r * 0.9), i * r - Math.min(v.tt, r * 0.9) + v.tt, 'c'); plates(poly); }
         else if (st && hh) { for (i = 1; i < n; i++) { var xl1 = gC.hs[i - 1] / tn + X0; box(xl1 - lipS - g - v.ov, xl1 - lipS, v.st - v.gd, w - v.st + v.gd, i * r - v.tt, i * r, 'c'); } plates(poly); }
         else if (hh) { plates(poly); for (i = 0; i < n; i++) { var xr1 = gC.hs[i] / tn + X0 - dxw / 2; box(xr1 - v.rd / 2, xr1 + v.rd / 2, v.st - v.gd, w - v.st + v.gd, gC.hs[i] - v.tt / 2, gC.hs[i] + v.tt / 2, 'c'); } }
         else { plates(q); for (i = 1; i <= n; i++) { var cx = R * i / (n + 1), cz = H * i / (n + 1); box(cx - v.rd / 2, cx + v.rd / 2, v.st, w - v.st, cz - v.tt / 2, cz + v.tt / 2, 'c'); } }
-        var LD = st && v.lnd === 'yes' ? Math.max(100, v.ld || 0) : 0, lzt = n * r, LWd = Math.max(w, v.lw || 0), lyo = (LWd - w) / 2, ldz = (st && !hh) ? v.tt : 0;
+        var LD = st && v.lnd === 'yes' ? Math.max(100, v.ld || 0) : 0, lzt = n * r, LWd = Math.max(w, v.lw || 0), lyo = (LWd - w) / 2, ldz = 0;
         if (LD) {
           var lxs = 0, pw = Math.min(90, w / 4); sc.boxes.forEach(function (b) { lxs = Math.max(lxs, b[1]); });
           box(lxs, lxs + LD, -lyo, w + lyo, lzt - v.tt + ldz, lzt + ldz, 'c', 'Landing deck');
@@ -65549,7 +65713,7 @@ new MutationObserver(later).observe(document.documentElement,{childList:true,sub
         var span = st ? (hh ? spanIn : w) : w - 2 * v.st, depth = st ? g + v.ov : v.rd, Pn = v.P * 1000, I = depth * Math.pow(v.tt, 3) / 12, E = 9000, dl = Pn * Math.pow(span, 3) / (48 * E * I), sig = (Pn * span / 4) * (v.tt / 2) / I;
         ck.push([dl > span / 200 ? 'w' : 'ok', 'Tread sag under ' + v.P + ' kN at mid-span: ' + dl.toFixed(1) + ' mm (limit ' + (span / 200).toFixed(1) + ' mm)']); ck.push([sig > 12 ? 'x' : 'ok', 'Tread bending stress ' + sig.toFixed(1) + ' MPa (softwood safe value about 12 MPa)']);
         var need = (hh || !st) ? gC.blankL : null;
-        if (!hh && st) { var Gk = cutGeo({ r: r, g: g, th: th, T: v.sw - r * tc, sw: v.sw, n: n }); need = Gk.Lb; }
+        if (!hh && st) { var Gk = cutGeo({ r: r, g: g, th: th, T: v.sw - r * tc, sw: v.sw, n: n, tt: v.tt }); need = Gk.Lb; }
         if (hh || !st) { if (v.lel > 0 && v.lel < out.fit.min - 0.5) ck.push(['x', 'Long edge ' + L(v.lel) + ' is shorter than the ' + L(out.fit.min) + ' this stair needs.']); else if (v.lel > 0) ck.push(['ok', 'Long edge set to ' + L(v.lel) + ': ' + L(v.lel - out.fit.min) + ' of extra length is left above the top groove to trim on site.']); }
         if (v.stk > 0) {
           if (need > v.stk + 0.5) {
@@ -65598,7 +65762,7 @@ new MutationObserver(later).observe(document.documentElement,{childList:true,sub
         var sigO = [v, unit()];
         if (st && !hh) {
           views.push({ id: 'tpl', name: 'Stringer template 1:1', svg: tp.svg(), note: 'Print this full size (Print full size, tiled), tape the pages together and trace it onto the board. Check the 50 mm box on each page first.' });
-          var cc = { r: r, g: g, th: th, T: T, sw: v.sw, n: n, cuts: cuts, sc: sc }, GG = cutGeo(cc), XC = { c: cc, G: GG, sig: sigO };
+          var cc = { r: r, g: g, th: th, T: T, sw: v.sw, n: n, tt: v.tt, cuts: cuts, sc: sc }, GG = cutGeo(cc), XC = { c: cc, G: GG, sig: sigO };
           views.push(Object.assign({ id: 'mark', name: 'Mark & cut' }, viewFor(XC, 'cut')));
         } else if (hh) {
           var XR = { cuts: cuts, sc: sc, g: gC, noun: st ? 'T' : 'R', name: st ? 'tread' : 'rung', routed: true, sig: sigO, help: 'Groove = the ' + (st ? 'tread' : 'rung') + ' thickness. Mark both edges for each groove, join the marks, then route between the lines. The opposite stringer is the mirror image (tick Mirror): the distances from the floor end stay the same. Test-cut a scrap groove first: the router pass must match the real thickness.' };

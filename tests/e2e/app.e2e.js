@@ -89,5 +89,15 @@ const fresh = async () => { const r = await boot(chromium, FILE); await r.p.setV
       for (const th of [0, 10, 25, -15]) { f4.val = th; const [c, k, q] = M.solve(f4); const Ac = ap(k.T, f4.A), Bc = ap(k.T, f4.B), Bq = ap(q.T, f4.B); worst = Math.max(worst, Math.abs(v3.dist(Ac, Bc) - v3.dist(f4.A, f4.B)), v3.dist(Bc, Bq), Math.abs(v3.dist(Bq, f4.o2) - v3.dist(f4.B, f4.o2)), v3.dist(Ac, ap(c.T, f4.A))); }
       const sc = M.solve({ kind: 'screw', axis: [0, 0, 1], o: [0, 0, 0], pitch: 5, bodies: ['x'], val: 720 })[0].T; return { worst, adv: ap(sc, [10, 0, 0])[2] }; });
     T('motion: crank-slider and four-bar stay rigid (error < 1e-6 mm), screw advances pitch x turns', r.worst < 1e-6 && Math.abs(r.adv - 10) < 1e-9, JSON.stringify(r)); await b.close(); }
+  // 12. motion physics: lid hold torque ~ m*g*arm; friction stops a let-go; linkage pin-load torque agrees with the Lagrangian effort
+  { const { b, p, errs } = await fresh(); await p.waitForTimeout(500);
+    const r = await p.evaluate(() => { const P = PRISM, M = AakarMotion; P.commitFeature({ type: 'primitive', name: 'Lid', params: { kind: 'box', w: 600, d: 300, h: 18, pos: [300, 0, 0] } }); const lid = P.st.bodies.find((x) => x.name === 'Lid');
+      M._add({ id: 'l1', name: 'Lid', kind: 'hinge', bodies: [lid.key], val: 0, on: true, unit: '°', lo: 0, hi: 90, o: [0, 0, 9], axis: [0, 1, 0], phy: {} });
+      const e = M._effort(0), exp = e.mass * 9.81 * 0.3; M.items()[0].phy = { fr: 200 }; const stuck = M._letgo(0);
+      P.commitFeature({ type: 'primitive', name: 'Crank', params: { kind: 'box', w: 70, d: 10, h: 10, pos: [25, 0, -5] } }); P.commitFeature({ type: 'primitive', name: 'Rod', params: { kind: 'box', w: 210, d: 10, h: 10, pos: [145, 0, -5] } }); P.commitFeature({ type: 'primitive', name: 'Slider', params: { kind: 'box', w: 50, d: 20, h: 20, pos: [265, 0, -10] } });
+      const k = (n) => P.st.bodies.find((x) => x.name === n).key; M._add({ id: 'c1', name: 'CS', kind: 'crank', axis: [0, 1, 0], o: [0, 0, 0], A: [50, 0, 0], B: [245, 0, 0], dir: [1, 0, 0], crank: [k('Crank')], rod: [k('Rod')], slider: [k('Slider')], bodies: [k('Crank'), k('Rod'), k('Slider')], val: 0, on: true, unit: '°', lo: 10, hi: 170, phy: {} });
+      const ef = M._effort(1), lk = M._link(1); return { hold: Math.abs(e.peak.F), exp, stuckMoved: stuck.moved, ef: Math.abs(ef.peak.F), tau: lk.peak && lk.peak.tau, err: lk.err }; });
+    T('physics: hold torque within 5% of m*g*arm; heavy friction keeps lid put', Math.abs(r.hold - r.exp) / r.exp < 0.05 && !r.stuckMoved, JSON.stringify(r));
+    T('linkage: pin loads computed and crank torque within 6% of the Lagrangian effort', !r.err && r.tau > 0 && Math.abs(r.tau - r.ef) / Math.max(r.ef, 1e-6) < 0.06, JSON.stringify(r)); await b.close(); }
   console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('FAIL harness', e.stack); process.exit(1); });
