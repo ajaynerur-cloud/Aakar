@@ -42,3 +42,12 @@ Not done / honest limits (need things this environment does not have)
 - More tool drawings: boolean, draft, move/rotate, surface blend/patch, BIM, mate/joint, lattice/SubD/mesh, scale, plus a before->after tile for any other tool.
 - Picked faces/edges: the app's own outline is shown (no rough box).
 - Checked: Direct edit renders live; Beam/Multi/Multi2 give plain guidance until their items are picked; Surface edit needs a surface in the model. Thread/other tools start from the selected sketch, else the last one drawn.
+
+## FINAL5
+- Strength map is now method-aware: slender constant-section parts (rails, shafts, handles, frame members, boards) use a beam model with the REAL cross-section measured from the solid; chunky parts keep the voxel stress map.
+- Click joint points and load points directly on the part. Joint kinds: rigid, hinge (pin axis), ball/point rest, slide, roller.
+- Load motion: stays still, slides along (worst position of 21 tried), starts/stops/jerks, shock (optional drop height), repeats (fatigue note).
+- Results: stress and safety factor, bending, safe load, pull at each joint with fastener count, markers drawn on the model.
+- Build check, Support planner, Strength map in the new "Load check" toolbar group.
+- Kernel fix: faces with zero-width spikes no longer triangulate wrongly (wrong volume / mass / centre of gravity on notched parts such as stair stringers).
+- Known limits: beam method is screening only (no local dents under rollers, no thin-wall buckling); Stair Studio tread-level convention fix not done yet.

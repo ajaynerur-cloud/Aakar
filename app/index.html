@@ -668,7 +668,22 @@ body.aaktouch #modal .dlg{width:auto!important}
     }
     const { u, v } = basis(n), cache = new Map();
     const P2 = (i) => { let p = cache.get(i); if (!p) { const q = solid.V[i]; p = [v3.dot(q, u), v3.dot(q, v)]; cache.set(i, p); } return p; };
-    return earcut(f.loops, P2);
+    // precision: a loop that doubles back on itself (zero-width spike: out and straight back along the same line) breaks ear clipping and gives a wrong area / volume. Drop those vertices first.
+    const despike = (L) => {
+      let out = L.slice(), changed = true, guard = 0; if (out.length < 4) return out;
+      let ext = 0; out.forEach((i) => { const q = P2(i); ext = Math.max(ext, Math.abs(q[0]), Math.abs(q[1])); }); const eps = 1e-9 * Math.max(1, ext * ext);
+      while (changed && guard++ < 1000 && out.length > 3) {
+        changed = false;
+        for (let k = 0; k < out.length; k++) {
+          const ia = out[(k + out.length - 1) % out.length], ib = out[k], ic = out[(k + 1) % out.length], a2 = P2(ia), b2 = P2(ib), c2 = P2(ic);
+          const ux = b2[0] - a2[0], uy = b2[1] - a2[1], vx = c2[0] - b2[0], vy = c2[1] - b2[1];
+          if (ib === ia || ib === ic || (Math.abs(ux * vy - uy * vx) <= eps && ux * vx + uy * vy < 0)) { out.splice(k, 1); changed = true; break; }
+        }
+      }
+      return out;
+    };
+    const cl = f.loops.map(despike);
+    return earcut(cl, P2);
   }
   function loopArea(solid, loop, n) { return v3.dot(newell(loop.map(i => solid.V[i])), n) / 2; }
 
@@ -12431,7 +12446,7 @@ function faceEdgeItems(loops) {
     ['Mate points', ['mpAdd', 'mpAuto', 'mpTable', 'mpFast']],
     ['Animation', ['asm3Mates', 'asm3Anim']],
     ['Transform', ['w1m', 'mirror', ['Pattern', 'lpat', 'cpat', 'pxpat', 'pxcpat', 'pxfmir', 'w2fpat'], 'dup', 'del']],
-    ['Analyse', ['x10meas', 'x10sec', ['Exact measure', 'xsec', 'xdist', 'xthick'], ['Part data', 'ptprop', 'ptmass', 'exactp', 'exactk'], ['Draft · Wall', 'pxdan', 'pxwall'], 'x10par', ['Names', 'iknames', 'ikfeat']]],
+    ['Analyse', ['lchk', 'lsup', 'lstr', 'x10meas', 'x10sec', ['Exact measure', 'xsec', 'xdist', 'xthick'], ['Part data', 'ptprop', 'ptmass', 'exactp', 'exactk'], ['Draft · Wall', 'pxdan', 'pxwall'], 'x10par', ['Names', 'iknames', 'ikfeat']]],
     ['Make', [['Assembly', 'x10asm', 'x10sess', 'x10ins', 'x10insw', 'x10mate', 'x10expl'], ['Quick joints', 'jtpin', 'jtslide', 'jtpinslide', 'jtball', 'jtscrew', 'jtgear', 'jtfixed', 'jtsurface', 'jtctl'], ['Mould', 'pxsplit', 'pxmold'], ['Weldment', 'pxweld', 'pxcut'], 'pxplace', ['Configure', 'pxcfg', 'ikdt', 'ikdtdim'], ['Convert', 'cvsrf', 'cvsdon', 'cvsdmg', 'cvfx', 'cvs2sd', 'cvn2sd'], ['Mesh', 'ikdecim', 'ikmcheck']]],
     ['Exchange', [['Exchange', 'x81skpIn', 'x81skpOut', 'x81plIn', 'x81plOut', 'x81obj', 'x81skm', 'x814glb', 'x814mf'], ['History', 'x81tlb', 'x81hist', 'x81dims']]],
     ['Examples', [['Examples', 'ptdemo', 'pxdemo1', 'pxdemo2', 'pxdemo3', 'skdemo1', 'skdemo2', 'skdemo3'], 'sambhav', 'ikmacro']]
@@ -48197,6 +48212,434 @@ const SurfPath = (function () {
   };
 })();
 </script>
+<script id="aakar-loadcheck">
+/* Aakar · LOAD CHECK, part 1: STABILITY SCREENING for any model or assembly.
+ * Finds: which parts touch which (and which almost touch), pieces that float, whether the model really stands on something,
+ * whether its centre of gravity lies over its supports (tip-over), slender members, and where joints/screws are needed.
+ * Screening only: it does not replace an engineer's calculation. */
+(function () {
+  'use strict';
+  var G = window, card = null, mk = null, DATA = null;
+  function css() { if (document.getElementById('aak-lc-css')) return; var s = document.createElement('style'); s.id = 'aak-lc-css';
+    s.textContent = '#aakLC{position:fixed;z-index:2147481000;width:330px;max-width:calc(100vw - 16px);max-height:calc(100vh - 140px);overflow:auto;background:#0f1828;color:#e6edf8;border:1px solid #33466b;border-radius:10px;padding:10px 12px;font:12.5px system-ui,sans-serif;box-shadow:0 8px 24px #0008}' +
+      '#aakLC h4{margin:0 0 4px;font-size:14px;display:flex;justify-content:space-between;cursor:grab}#aakLC .x{cursor:pointer;color:#9fb4d8}#aakLC .f{display:flex;gap:7px;margin:7px 0;padding:6px 8px;border-radius:8px;background:#16203a}#aakLC .f b{display:block}#aakLC .f.bad{border-left:4px solid #ff6b6b}#aakLC .f.warn{border-left:4px solid #ffb454}#aakLC .f.ok{border-left:4px solid #5fd08a}#aakLC small{color:#9fb4d8}' +
+      '#aakLC button{background:#1d2d4d;color:#e6edf8;border:1px solid #33466b;border-radius:7px;padding:4px 9px;cursor:pointer;margin:2px 4px 0 0}#aakLCsvg{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:56}';
+    document.head.appendChild(s); }
+  function bodies() { var P = G.PRISM; return P.st.bodies.filter(function (b) { return b.visible !== false && b.solid; }); }
+  function bb(b) { var x = b.solid.bbox(); return { mn: x.min, mx: x.max }; }
+  function gapBox(a, b) { var g = 0; for (var k = 0; k < 3; k++) { var d = Math.max(a.mn[k] - b.mx[k], b.mn[k] - a.mx[k], 0); g = Math.max(g, d); } return g; }
+  function analyse() {
+    var B = bodies(), n = B.length, boxes = B.map(bb), i, j, edges = [], near = [], par = B.map(function (_, k) { return k; });
+    var find = function (x) { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+    for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) {
+      if (gapBox(boxes[i], boxes[j]) > 6) continue; var d = null;
+      var ovl = false; try { var r = G.__aakDist(B[i], B[j]); ovl = !!r.overlap; d = r.overlap ? 0 : r.distance; } catch (e) { d = gapBox(boxes[i], boxes[j]); }
+      if (d <= 0.6) { edges.push([i, j, d, ovl]); par[find(i)] = find(j); } else if (d <= 6) near.push([i, j, d]);
+    }
+    var groups = {}; B.forEach(function (_, k) { var r = find(k); (groups[r] = groups[r] || []).push(k); });
+    var gl = Object.keys(groups).map(function (k) { return groups[k]; });
+    var zmin = Math.min.apply(null, boxes.map(function (x) { return x.mn[2]; })), zmax = Math.max.apply(null, boxes.map(function (x) { return x.mx[2]; }));
+    // real support points: vertices of any body that lie on the lowest plane
+    var sup = [], sb = {}; B.forEach(function (b, k) { b.solid.V.forEach(function (v) { if (v[2] <= zmin + 1) { sup.push(v); sb[k] = 1; } }); });
+    var sx = sup.map(function (v) { return v[0]; }), sy = sup.map(function (v) { return v[1]; });
+    var foot = sup.length ? { x0: Math.min.apply(null, sx), x1: Math.max.apply(null, sx), y0: Math.min.apply(null, sy), y1: Math.max.apply(null, sy) } : null;
+    // centre of gravity (equal density)
+    var V = 0, c = [0, 0, 0]; B.forEach(function (b) { var v = Math.abs(b.solid.volume()), m = b.solid.center ? b.solid.center() : [0, 0, 0]; try { var bx = b.solid.bbox(); m = [(bx.min[0] + bx.max[0]) / 2, (bx.min[1] + bx.max[1]) / 2, (bx.min[2] + bx.max[2]) / 2]; } catch (e) { /* ignore */ } V += v; for (var k = 0; k < 3; k++) c[k] += m[k] * v; });
+    if (V > 0) c = c.map(function (x) { return x / V; });
+    var ext = [0, 1, 2].map(function (k) { return Math.max.apply(null, boxes.map(function (x) { return x.mx[k]; })) - Math.min.apply(null, boxes.map(function (x) { return x.mn[k]; })); });
+    return { B: B, boxes: boxes, edges: edges, near: near, groups: gl, zmin: zmin, zmax: zmax, sup: sup, sb: sb, foot: foot, cog: c, ext: ext };
+  }
+  // ---------- PRECISION: near-misses that make a build wrong by a hair ----------
+  function precision(D) {
+    var B = D.B, norms = [], out = { near: [], para: [], levels: null, twins: [], clash: [] }, deg = 180 / Math.PI;
+    B.forEach(function (b, k) {
+      var s2 = b.solid, rows = [], amax = 0;
+      s2.F.forEach(function (f, fi) { try { var tr = CAD.solid.triangulateFace(s2, fi), A = 0, n = [0, 0, 0], c = [0, 0, 0]; tr.forEach(function (t) { var a0 = s2.V[t[0]], b0 = s2.V[t[1]], c0 = s2.V[t[2]], u = [b0[0] - a0[0], b0[1] - a0[1], b0[2] - a0[2]], w = [c0[0] - a0[0], c0[1] - a0[1], c0[2] - a0[2]], nn = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], L = Math.hypot(nn[0], nn[1], nn[2]) / 2; A += L; for (var q = 0; q < 3; q++) { n[q] += nn[q] / 2; c[q] += (a0[q] + b0[q] + c0[q]) / 3 * L; } });
+        var nl = Math.hypot(n[0], n[1], n[2]); if (nl < 1e-9 || A < 1) return; n = n.map(function (x) { return x / nl; }); rows.push({ n: n, A: A, b: k, fi: fi, c: c.map(function (x) { return x / A; }) }); amax = Math.max(amax, A); } catch (e) { /* ignore */ } });
+      rows.forEach(function (r) { if (r.A >= amax * 0.02 && r.A >= 150) norms.push(r); });
+    });
+    var seen = {};
+    norms.forEach(function (r) { var best = 99, ax = 0; for (var q = 0; q < 3; q++) { var ang = Math.acos(Math.min(1, Math.abs(r.n[q]))) * deg; if (ang < best) { best = ang; ax = q; } } if (best > 0.02 && best < 2.5) { var key = r.b + ':' + ax; seen[key] = seen[key] || { b: r.b, ax: ax, dev: 0, n: 0 }; var e = seen[key]; e.dev = Math.max(e.dev, best); e.n++; } });
+    out.near = Object.keys(seen).map(function (k) { return seen[k]; }).sort(function (a, b) { return b.dev - a.dev; });
+    var cl = []; norms.forEach(function (r) { var n = r.n.slice(), fl = n[0] < -1e-9 || (Math.abs(n[0]) < 1e-9 && (n[1] < -1e-9 || (Math.abs(n[1]) < 1e-9 && n[2] < 0))); if (fl) n = n.map(function (x) { return -x; }); var hit = null; for (var i2 = 0; i2 < cl.length; i2++) { var d0 = Math.acos(Math.min(1, cl[i2].n[0] * n[0] + cl[i2].n[1] * n[1] + cl[i2].n[2] * n[2])) * deg; if (d0 < 2.5) { hit = cl[i2]; break; } } if (!hit) { hit = { n: n, m: [] }; cl.push(hit); } hit.m.push({ n: n, r: r }); });
+    cl.forEach(function (c) { if (c.m.length < 2) return; var mx = 0, a1 = null, a2 = null; for (var i3 = 0; i3 < c.m.length; i3++) for (var j3 = i3 + 1; j3 < c.m.length; j3++) { var dd = Math.acos(Math.min(1, c.m[i3].n[0] * c.m[j3].n[0] + c.m[i3].n[1] * c.m[j3].n[1] + c.m[i3].n[2] * c.m[j3].n[2])) * deg; if (dd > mx && c.m[i3].r.b !== c.m[j3].r.b) { mx = dd; a1 = c.m[i3].r; a2 = c.m[j3].r; } } if (mx > 0.02 && mx < 2.5) out.para.push({ dev: mx, a: a1, b: a2, n: c.m.length }); });
+    out.para.sort(function (a, b) { return b.dev - a.dev; });
+    var tops = []; B.forEach(function (b, k) { var bx = D.boxes[k], e = [bx.mx[0] - bx.mn[0], bx.mx[1] - bx.mn[1], bx.mx[2] - bx.mn[2]]; if (e[2] < 0.25 * Math.min(e[0], e[1])) tops.push(bx.mx[2]); });
+    if (tops.length >= 3) { tops.sort(function (a, b) { return a - b; }); var lv = [D.zmin]; tops.forEach(function (z) { if (Math.abs(z - lv[lv.length - 1]) > 1) lv.push(z); }); if (lv.length >= 4) { var gaps = []; for (var q2 = 1; q2 < lv.length; q2++) gaps.push(lv[q2] - lv[q2 - 1]); var ms = gaps.slice().sort(function (a, b) { return a - b; }), med = ms[ms.length >> 1], odd = []; gaps.forEach(function (g, i4) { if (Math.abs(g - med) > Math.max(1.5, med * 0.03)) odd.push({ i: i4, g: g }); }); out.levels = { med: med, odd: odd, n: lv.length - 1, gaps: gaps }; } }
+    var grp = {}; B.forEach(function (b, k) { var nm = String(b.name || ''), stem = nm.replace(/[\s_-]*([A-Za-z]|\d+|left|right)$/i, '').toLowerCase(); if (stem && stem !== nm.toLowerCase()) (grp[stem] = grp[stem] || []).push(k); });
+    Object.keys(grp).forEach(function (st) { var ks = grp[st]; if (ks.length !== 2) return; var vs = ks.map(function (k) { return Math.abs(B[k].solid.volume()); }), mn = Math.min.apply(null, vs), mx = Math.max.apply(null, vs); if (mn > 0 && (mx - mn) / mx > 0.01) out.twins.push({ names: ks.map(function (k) { return B[k].name; }), v: vs, pct: (mx - mn) / mx * 100 }); });
+    D.edges.forEach(function (e) { if (!e[3] || out.clash.length > 8) return; try { var r2 = CAD.csg.booleanMany('intersect', [B[e[0]].solid], [B[e[1]].solid]), V = 0; r2.forEach(function (x) { V += Math.abs(x.volume()); }); if (V > 1) out.clash.push({ a: B[e[0]].name, b: B[e[1]].name, v: V }); } catch (er) { /* ignore */ } });
+    return out;
+  }
+  function findings(D) {
+    var F = [], B = D.B, n = B.length, fm = function (v) { return Math.round(v) + ' mm'; };
+    if (n < 1) return [{ s: 'bad', t: 'Nothing to check', d: 'There are no visible bodies.' }];
+    if (D.groups.length > 1) F.push({ s: 'bad', t: D.groups.length + ' separate pieces, not joined', d: 'Parts that do not touch cannot carry load to each other. Largest group has ' + Math.max.apply(null, D.groups.map(function (g) { return g.length; })) + ' of ' + n + ' parts. Check the joints marked in red.' });
+    else F.push({ s: 'ok', t: 'All parts touch (one connected piece)', d: 'Touching is not the same as fastened: add screws, glue or welds at the contact patches.' });
+    if (D.near.length) F.push({ s: 'warn', t: D.near.length + ' pair(s) almost touch', d: 'A gap of under 6 mm between parts, for example ' + D.B[D.near[0][0]].name + ' and ' + D.B[D.near[0][1]].name + ' (' + D.near[0][2].toFixed(1) + ' mm). It probably should be a joint.' });
+    var f = D.foot, c = D.cog;
+    if (!f) F.push({ s: 'bad', t: 'Nothing rests on the lowest level', d: 'No part reaches the floor plane, so the model is floating.' });
+    else {
+      var inX = c[0] >= f.x0 - 1 && c[0] <= f.x1 + 1, inY = c[1] >= f.y0 - 1 && c[1] <= f.y1 + 1;
+      var fx = (f.x1 - f.x0) / Math.max(D.ext[0], 1), fy = (f.y1 - f.y0) / Math.max(D.ext[1], 1);
+      if (inX && inY) F.push({ s: 'ok', t: 'Centre of gravity is over the supports', d: 'Supports span x ' + fm(f.x0) + '…' + fm(f.x1) + ', y ' + fm(f.y0) + '…' + fm(f.y1) + '.' });
+      else F.push({ s: 'bad', t: 'Will tip over: the weight is not over the supports', d: 'It touches the floor only over x ' + fm(f.x0) + '…' + fm(f.x1) + ', y ' + fm(f.y0) + '…' + fm(f.y1) + ' (' + Math.round(fx * 100) + '% × ' + Math.round(fy * 100) + '% of its size) but its centre of gravity is at x ' + fm(c[0]) + ', y ' + fm(c[1]) + '. The far end needs a support, wall bracket or post.' });
+    }
+    var thin = []; B.forEach(function (b, k) { var e = [0, 1, 2].map(function (q) { return D.boxes[k].mx[q] - D.boxes[k].mn[q]; }).sort(function (a, b2) { return a - b2; }); if (e[0] > 0 && e[2] / e[0] > 40) thin.push(b.name + ' (' + fm(e[0]) + ' thick, ' + fm(e[2]) + ' long)'); });
+    if (thin.length) F.push({ s: 'warn', t: thin.length + ' very slender part(s)', d: thin.slice(0, 3).join('; ') + '. Slender parts bend a lot: check deflection and add a middle support if long.' });
+    var floating = D.groups.filter(function (g) { return !g.some(function (k) { return D.sb[k]; }); });
+    if (floating.length && D.groups.length > 1) F.push({ s: 'bad', t: floating.length + ' group(s) not connected to the floor', d: floating.map(function (g) { return g.map(function (k) { return B[k].name; }).slice(0, 4).join(', ') + (g.length > 4 ? ' …' : ''); }).slice(0, 2).join(' | ') });
+    var nf = D.edges.length; if (nf) F.push({ s: 'warn', t: nf + ' contact patch(es) need fasteners', d: 'Marked with dots. Suggested: 2 screws per contact, ~15 mm from edges, max 150 mm apart. Hardware strength is not known to Aakar: check it against the load.' });
+    var PR = D.prec || (D.prec = precision(D)), fa = function (x) { return x < 0.1 ? x.toFixed(3) : x.toFixed(2); };
+    if (PR.levels && PR.levels.odd.length) { var L0 = PR.levels, od = L0.odd.slice(0, 3).map(function (o) { return 'step ' + (o.i + 1) + ' is ' + Math.round(o.g * 10) / 10 + ' mm'; }).join(', '); F.push({ s: 'bad', t: 'Steps are not all the same height', d: L0.n + ' levels, most are ' + Math.round(L0.med * 10) / 10 + ' mm apart but ' + od + '. Measured from the floor to the top of each flat part. Uneven steps are a trip hazard and mean the first or last part is not at the right height to the floor or landing.' }); }
+    else if (PR.levels) F.push({ s: 'ok', t: 'All ' + PR.levels.n + ' levels are evenly spaced', d: 'Each is ' + Math.round(PR.levels.med * 10) / 10 + ' mm above the one below.' });
+    if (PR.near.length) { var nm = PR.near.slice(0, 3).map(function (e) { return B[e.b].name + ' (' + 'xyz'[e.ax] + '-face ' + fa(e.dev) + '° off)'; }).join('; '); F.push({ s: 'warn', t: PR.near.length + ' face group(s) almost level / plumb / square, but not exactly', d: nm + '. A face a fraction of a degree off is usually a mistake: it will not sit flat on a floor or wall.' }); }
+    else F.push({ s: 'ok', t: 'Every flat face is exactly level, plumb or at a deliberate angle', d: 'No face is off an axis by a tiny accidental angle.' });
+    if (PR.para.length) { var p0 = PR.para[0]; F.push({ s: 'warn', t: PR.para.length + ' pair(s) of faces that should be parallel are not', d: 'Worst: ' + B[p0.a.b].name + ' and ' + B[p0.b.b].name + ' differ by ' + fa(p0.dev) + '°. Parts meant to match along a line will gap or bind.' }); }
+    if (PR.twins.length) F.push({ s: 'warn', t: 'Matching parts are not identical', d: PR.twins.slice(0, 2).map(function (t) { return t.names.join(' and ') + ' differ by ' + t.pct.toFixed(0) + '% in volume'; }).join('; ') + '. If they should be a left / right pair, one is wrong, which also throws off the balance.' });
+    if (PR.clash.length) F.push({ s: 'bad', t: PR.clash.length + ' part pair(s) overlap each other', d: PR.clash.slice(0, 2).map(function (c) { return c.a + ' and ' + c.b + ' share ' + Math.round(c.v) + ' mm³'; }).join('; ') + '. Two parts cannot occupy the same space: cut one back or join them.' });
+    return F;
+  }
+  function show() {
+
+    css(); FEM = null; var D = analyse(); DATA = D; SUP = null; var F = findings(D);
+    if (!card) { card = document.createElement('div'); card.id = 'aakLC'; document.body.appendChild(card);
+      var sx, sy, ox, oy, dn = 0; card.addEventListener('pointerdown', function (e) { if (!e.target.closest('h4') || e.target.closest('.x')) return; dn = 1; sx = e.clientX; sy = e.clientY; ox = card.offsetLeft; oy = card.offsetTop; card.setPointerCapture(e.pointerId); });
+      card.addEventListener('pointermove', function (e) { if (!dn) return; card.style.left = (ox + e.clientX - sx) + 'px'; card.style.top = (oy + e.clientY - sy) + 'px'; card.style.right = 'auto'; }); card.addEventListener('pointerup', function () { dn = 0; }); }
+    var vp = document.getElementById('viewport').getBoundingClientRect();
+    if (!card.style.left) { card.style.left = Math.max(8, vp.right - 338) + 'px'; card.style.top = Math.max(8, vp.top + 8) + 'px'; }
+    var esc = function (t) { return String(t).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); };
+    var nb = F.filter(function (f) { return f.s === 'bad'; }).length, nw = F.filter(function (f) { return f.s === 'warn'; }).length;
+    card.innerHTML = '<h4><span>Build check</span><span class="x" data-x>✕</span></h4><div class="f ' + (nb ? 'bad' : nw ? 'warn' : 'ok') + '"><span>' + (nb ? '✖' : nw ? '⚠' : '✔') + '</span><span><b>' + (nb ? 'Needs work: ' + nb + ' serious problem' + (nb > 1 ? 's' : '') : nw ? 'Nearly there: ' + nw + ' thing' + (nw > 1 ? 's' : '') + ' to check' : 'Looks good') + '</b><small>' + D.B.length + ' parts, ' + D.groups.length + ' connected group(s). Screening only, not an engineer’s sign-off.</small></span></div>' +
+      F.map(function (f) { return '<div class="f ' + f.s + '"><span>' + (f.s === 'ok' ? '✔' : f.s === 'warn' ? '⚠' : '✖') + '</span><span><b>' + esc(f.t) + '</b><small>' + esc(f.d) + '</small></span></div>'; }).join('');
+    card.querySelector('[data-x]').onclick = hide; card.style.display = 'block'; G.PRISM.redraw();
+    return F;
+  }
+  function hide() { if (card) card.style.display = 'none'; DATA = null; SUP = null; FEM = null; BEAM = null; var s = document.getElementById('aakLCsvg'); if (s) s.innerHTML = ''; try { G.PRISM.redraw(); } catch (e) { /* ignore */ } }
+  G.__aakLCDraw = function (M) {
+    var vp = document.getElementById('viewport'); if (!vp) return; var s = document.getElementById('aakLCsvg');
+    if (FEM && card && card.style.display !== 'none' && !DATA) { if (!s) { s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.id = 'aakLCsvg'; vp.appendChild(s); } s.setAttribute('width', G.PRISM.R.w); s.setAttribute('height', G.PRISM.R.h); s.innerHTML = drawFEM(M, G.PRISM, ''); return; }
+    if (!DATA || !card || card.style.display === 'none') { if (s && s.innerHTML) s.innerHTML = ''; return; }
+    if (!s) { s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.id = 'aakLCsvg'; vp.appendChild(s); }
+    var P = G.PRISM, D = DATA, out = '', pr = function (p) { var q = P.R.project(p, M); return q[3] > 0 ? q : null; };
+    var dot = function (p, col, r, t) { var q = pr(p); return q ? '<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="' + r + '" fill="' + col + '" stroke="#000" stroke-opacity=".4"/>' + (t ? '<text x="' + (q[0] + 8).toFixed(1) + '" y="' + (q[1] - 6).toFixed(1) + '" fill="' + col + '" font-size="11" font-weight="700">' + t + '</text>' : '') : ''; };
+    D.edges.forEach(function (e) { var a = D.boxes[e[0]], b = D.boxes[e[1]], p = [0, 1, 2].map(function (k) { return (Math.max(a.mn[k], b.mn[k]) + Math.min(a.mx[k], b.mx[k])) / 2; }); out += dot(p, '#5fd08a', 4); });
+    D.near.forEach(function (e) { var a = D.boxes[e[0]], b = D.boxes[e[1]], p = [0, 1, 2].map(function (k) { var lo = Math.max(a.mn[k], b.mn[k]), hi = Math.min(a.mx[k], b.mx[k]); return lo <= hi ? (lo + hi) / 2 : (a.mx[k] < b.mn[k] ? (a.mx[k] + b.mn[k]) / 2 : (b.mx[k] + a.mn[k]) / 2); }); out += dot(p, '#ff6b6b', 6, 'gap'); });
+    if (D.foot) { var f = D.foot, z = D.zmin; [[f.x0, f.y0], [f.x1, f.y0], [f.x1, f.y1], [f.x0, f.y1]].forEach(function (c2, i, a2) { var q1 = pr([c2[0], c2[1], z]), q2 = pr([a2[(i + 1) % 4][0], a2[(i + 1) % 4][1], z]); if (q1 && q2) out += '<line x1="' + q1[0].toFixed(1) + '" y1="' + q1[1].toFixed(1) + '" x2="' + q2[0].toFixed(1) + '" y2="' + q2[1].toFixed(1) + '" stroke="#7fb2ff" stroke-width="3"/>'; }); }
+    var c = D.cog, q0 = pr(c), q1 = pr([c[0], c[1], D.zmin]); if (q0 && q1) out += '<line x1="' + q0[0].toFixed(1) + '" y1="' + q0[1].toFixed(1) + '" x2="' + q1[0].toFixed(1) + '" y2="' + q1[1].toFixed(1) + '" stroke="#ffb454" stroke-dasharray="5 4" stroke-width="2"/>' + dot(c, '#ffb454', 7, 'centre of gravity');
+    if (SUP && SUP.marks) SUP.marks.forEach(function (m) { var q = pr(m.p); if (q) out += '<path d="M' + (q[0] - 10).toFixed(1) + ' ' + (q[1] + 18).toFixed(1) + 'L' + q[0].toFixed(1) + ' ' + q[1].toFixed(1) + 'L' + (q[0] + 10).toFixed(1) + ' ' + (q[1] + 18).toFixed(1) + 'Z" fill="' + m.c + '" stroke="#000" stroke-opacity=".5"/><text x="' + (q[0] + 14).toFixed(1) + '" y="' + (q[1] + 14).toFixed(1) + '" fill="' + m.c + '" font-size="12" font-weight="700">' + m.t + '</text>'; });
+    s.setAttribute('width', P.R.w); s.setAttribute('height', P.R.h); s.innerHTML = out;
+  };
+  // ---------- part 2: SUPPORT PLANNER: reactions and where extra supports / fasteners are needed ----------
+  var SUP = null;
+  function loads(D, o) {
+    var tot = 0, c = [0, 0, 0], selfN = 0, liveN = 0, area = 0, ac = [0, 0, 0];
+    D.B.forEach(function (b, k) {
+      var v = Math.abs(b.solid.volume()), w = v * 1e-9 * o.rho * 9.81; selfN += w; var bx = D.boxes[k], m = [0, 1, 2].map(function (q) { return (bx.mn[q] + bx.mx[q]) / 2; });
+      tot += w; for (var q = 0; q < 3; q++) c[q] += m[q] * w;
+      if (o.live > 0) { try { CAD.solid.toPolys(b.solid).forEach(function (t) { var p = t.pts, u = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]], w2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]], n = [u[1] * w2[2] - u[2] * w2[1], u[2] * w2[0] - u[0] * w2[2], u[0] * w2[1] - u[1] * w2[0]], L = Math.hypot(n[0], n[1], n[2]); if (L < 1e-9 || n[2] / L < 0.7) return; var A = L / 2 * (n[2] / L); area += A; for (var q2 = 0; q2 < 3; q2++) ac[q2] += (p[0][q2] + p[1][q2] + p[2][q2]) / 3 * A; }); } catch (e) { /* ignore */ } }
+    });
+    if (area > 0) { liveN = area * o.live * 1e-3; for (var q3 = 0; q3 < 3; q3++) { c[q3] += ac[q3] / area * liveN; } tot += liveN; }
+    if (o.point > 0) { var pn = o.point * 1000; tot += pn; var far = o.pointAt || D.cog; for (var q4 = 0; q4 < 3; q4++) c[q4] += far[q4] * pn; liveN += pn; }
+    return { W: tot, self: selfN, live: liveN, area: area, c: tot > 0 ? c.map(function (x) { return x / tot; }) : D.cog };
+  }
+  function plan(D, o) {
+    var L = loads(D, o), ax = D.ext[0] >= D.ext[1] ? 0 : 1, f = D.foot, out = { L: L, ax: ax, rows: [], marks: [] }, kN = function (n) { return (n / 1000).toFixed(2) + ' kN'; };
+    if (!f) { out.rows.push({ s: 'bad', t: 'No support at all', d: 'Nothing touches the lowest plane. Every support has to be added.' }); return out; }
+    var f0 = ax ? f.y0 : f.x0, f1 = ax ? f.y1 : f.x1, fm = (f0 + f1) / 2, ac = L.c[ax], lo = D.boxes.reduce(function (m, b) { return Math.min(m, b.mn[ax]); }, 1e18), hi = D.boxes.reduce(function (m, b) { return Math.max(m, b.mx[ax]); }, -1e18), inside = ac >= f0 - 1 && ac <= f1 + 1, name = ax ? 'y' : 'x';
+    out.rows.push({ s: 'ok', t: 'Total load ' + kN(L.W), d: 'Own weight ' + kN(L.self) + (L.live ? ' + people/load ' + kN(L.live) + (L.area ? ' on ' + (L.area / 1e6).toFixed(2) + ' m² of upward faces' : '') : '') + '. Weight acts at ' + name + ' = ' + Math.round(ac) + ' mm.' });
+    if (inside) out.rows.push({ s: 'ok', t: 'No extra support needed to stand', d: 'The load acts over the existing supports (' + name + ' ' + Math.round(f0) + '…' + Math.round(f1) + ' mm).' });
+    else {
+      var farC = ac > fm ? hi : lo, span = Math.abs(farC - fm), Rfar = L.W * Math.abs(ac - fm) / Math.max(span, 1), Rfoot = L.W - Rfar, per = o.cap > 0 ? Math.max(2, Math.ceil(Rfar / (o.cap * 1000))) : 0;
+      // far-end support position: the extreme vertices of the structure on that side
+      var pts = []; D.B.forEach(function (b) { b.solid.V.forEach(function (v) { if (Math.abs(v[ax] - farC) < 2) pts.push(v); }); });
+      var zt = pts.length ? Math.max.apply(null, pts.map(function (v) { return v[2]; })) : D.zmax, pm = pts.length ? [0, 1, 2].map(function (q) { return pts.reduce(function (s2, v) { return s2 + v[q]; }, 0) / pts.length; }) : D.cog;
+      out.marks.push({ p: [pm[0], pm[1], Math.min.apply(null, pts.map(function (v) { return v[2]; }).concat([pm[2]]))], t: 'NEEDED: ' + kN(Rfar), c: '#ff6b6b' });
+      out.rows.push({ s: 'bad', t: 'Needs a support at the ' + (farC === hi ? 'far' : 'near') + ' end (' + name + ' ≈ ' + Math.round(farC) + ' mm)', d: 'Taking moments about the foot, that support carries ' + kN(Rfar) + ' (the foot carries ' + kN(Rfoot) + '). On a stair this is the landing / top connection: a ledger or hangers fixed to the landing beam or wall, at the stringers.' });
+      if (per) out.rows.push({ s: 'warn', t: 'Fasteners at that support: at least ' + per, d: 'For ' + kN(Rfar) + ' at ' + o.cap + ' kN each (your fastener value: check the datasheet and add a safety factor of 2 or more). Split between the stringers, keep holes about 3 hole-diameters apart and 3 from the edge.' });
+      if (Rfoot < 0) out.rows.push({ s: 'bad', t: 'The foot lifts off', d: 'Reaction at the foot is ' + kN(Rfoot) + ' (negative = pulling up): anchor the foot to the floor.' });
+      else out.marks.push({ p: [(f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2, D.zmin], t: 'foot ' + kN(Rfoot), c: '#7fb2ff' });
+      out.rows.push({ s: 'warn', t: 'Also stop it sliding', d: 'Inclined members push sideways on their supports. One end needs a horizontal stop (bracket, notch or anchor bolt).' });
+      var thin = D.B.map(function (b, k) { var e = [0, 1, 2].map(function (q) { return D.boxes[k].mx[q] - D.boxes[k].mn[q]; }).sort(function (a, b2) { return a - b2; }); return { n: b.name, t: e[0], l: e[2] }; }).filter(function (x) { return x.l / x.t > 40; });
+      if (thin.length) { var d0 = thin[0].t, maxSpan = d0 * 25; if (span > maxSpan) out.rows.push({ s: 'warn', t: 'Long unsupported span (' + Math.round(span) + ' mm)', d: 'Rule of thumb for the thinnest side of ' + thin[0].n + ' (' + Math.round(d0) + ' mm): about ' + Math.round(maxSpan) + ' mm between supports. Add a middle support or make the member deeper. A full stress run will refine this.' }); }
+    }
+    return out;
+  }
+  function supports(o) {
+    css(); o = Object.assign({ live: 3, point: 0, cap: 2, rho: 600 }, o || {}); FEM = null; if (!card) show(); var D = analyse(); DATA = D; SUP = plan(D, o);
+    var esc = function (t) { return String(t).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); };
+    card.innerHTML = '<h4><span>Load check · supports</span><span class="x" data-x>✕</span></h4><small>Live load ' + o.live + ' kN/m² on upward faces · density ' + o.rho + ' kg/m³ · fastener ' + o.cap + ' kN each (edit these in the dialog).</small>' +
+      SUP.rows.map(function (f) { return '<div class="f ' + f.s + '"><span>' + (f.s === 'ok' ? '✔' : f.s === 'warn' ? '⚠' : '✖') + '</span><span><b>' + esc(f.t) + '</b><small>' + esc(f.d) + '</small></span></div>'; }).join('') + '<button data-s>Edit loads…</button><button data-t>Build check</button>';
+    card.querySelector('[data-x]').onclick = hide; card.querySelector('[data-s]').onclick = function () { supportsDialog(o); }; card.querySelector('[data-t]').onclick = show; card.style.display = 'block'; G.PRISM.redraw(); return SUP;
+  }
+  async function supportsDialog(o0) {
+    var o = Object.assign({ live: 3, point: 0, cap: 2, rho: 600 }, o0 || {}), P = G.PRISM;
+    var v = await P.dialog('Support planner · loads', [
+      { key: 'rho', label: 'Material', value: String(o.rho), options: [['600', 'Timber (600 kg/m³)'], ['7850', 'Steel (7850 kg/m³)'], ['2700', 'Aluminium (2700 kg/m³)'], ['2400', 'Concrete (2400 kg/m³)'], ['1200', 'Plastic (1200 kg/m³)']] },
+      { key: 'live', label: 'People / live load on upward faces (kN/m²)', value: o.live, help: 'Home stairs ≈ 1.5–2, public ≈ 3–5, 0 = own weight only. Check your local code.' },
+      { key: 'point', label: 'Extra point load (kN, at the centre of gravity)', value: o.point, help: 'One person ≈ 0.8–1 kN. 0 = none.' },
+      { key: 'cap', label: 'One fastener can carry (kN, from its datasheet)', value: o.cap, help: 'Typical wood screw or M8 bolt in timber is about 1–3 kN. Aakar cannot know your hardware: enter the real value.' }
+    ], { note: 'Screening statics: moments about the foot. Not an engineer’s sign-off.' });
+    if (v) supports({ rho: +v.rho, live: +v.live, point: +v.point, cap: +v.cap });
+  }
+  // ---------- part 3: STRENGTH MAP: voxel finite elements (linear elastic) for chunky parts ----------
+  var FEMSRC = "(" + function () {
+    self.onmessage = function (ev) {
+      var d = ev.data, nx = d.nx, ny = d.ny, nz = d.nz, h = d.h, E = d.E, nu = d.nu, solid = d.solid, fixed = d.fixed, F = d.F;
+      var nnx = nx + 1, nny = ny + 1, nn = nnx * nny * (nz + 1), ne = nx * ny * nz;
+      var lam = nu / ((1 + nu) * (1 - 2 * nu)), mu = 1 / (2 * (1 + nu));   // E = 1
+      var D = [[lam + 2 * mu, lam, lam, 0, 0, 0], [lam, lam + 2 * mu, lam, 0, 0, 0], [lam, lam, lam + 2 * mu, 0, 0, 0], [0, 0, 0, mu, 0, 0], [0, 0, 0, 0, mu, 0], [0, 0, 0, 0, 0, mu]];
+      var sg = [-1 / Math.sqrt(3), 1 / Math.sqrt(3)], Ke = new Float64Array(576), a, b, i, j, k, g1, g2, g3;
+      var sx = [], sy = [], sz = []; for (a = 0; a < 8; a++) { sx.push(a & 1 ? 1 : -1); sy.push(a & 2 ? 1 : -1); sz.push(a & 4 ? 1 : -1); }
+      var Bm = function (xi, et, ze) { var B = new Float64Array(6 * 24); for (a = 0; a < 8; a++) { var dx = sx[a] * (1 + sy[a] * et) * (1 + sz[a] * ze) / 8 * 2, dy = sy[a] * (1 + sx[a] * xi) * (1 + sz[a] * ze) / 8 * 2, dz = sz[a] * (1 + sx[a] * xi) * (1 + sy[a] * et) / 8 * 2; B[0 * 24 + 3 * a] = dx; B[1 * 24 + 3 * a + 1] = dy; B[2 * 24 + 3 * a + 2] = dz; B[3 * 24 + 3 * a] = dy; B[3 * 24 + 3 * a + 1] = dx; B[4 * 24 + 3 * a + 1] = dz; B[4 * 24 + 3 * a + 2] = dy; B[5 * 24 + 3 * a] = dz; B[5 * 24 + 3 * a + 2] = dx; } return B; };   // element size 1
+      for (g1 = 0; g1 < 2; g1++) for (g2 = 0; g2 < 2; g2++) for (g3 = 0; g3 < 2; g3++) { var B = Bm(sg[g1], sg[g2], sg[g3]), DB = new Float64Array(6 * 24); for (i = 0; i < 6; i++) for (j = 0; j < 24; j++) { var t = 0; for (k = 0; k < 6; k++) t += D[i][k] * B[k * 24 + j]; DB[i * 24 + j] = t; } for (i = 0; i < 24; i++) for (j = 0; j < 24; j++) { var t2 = 0; for (k = 0; k < 6; k++) t2 += B[k * 24 + i] * DB[k * 24 + j]; Ke[i * 24 + j] += t2 * 0.125; } }
+      var sc = E * h; for (i = 0; i < 576; i++) Ke[i] *= sc;
+      var en = new Int32Array(ne * 8), ec = 0, ei = new Int32Array(ne), act = new Uint8Array(nn);
+      for (k = 0; k < nz; k++) for (j = 0; j < ny; j++) for (i = 0; i < nx; i++) { if (!solid[i + nx * (j + ny * k)]) continue; ei[ec] = i + nx * (j + ny * k); for (a = 0; a < 8; a++) { var n0 = (i + (a & 1)) + nnx * ((j + ((a >> 1) & 1)) + nny * (k + ((a >> 2) & 1))); en[ec * 8 + a] = n0; act[n0] = 1; } ec++; }
+      var nd = 3 * nn, x = new Float64Array(nd), r = new Float64Array(nd), z = new Float64Array(nd), p = new Float64Array(nd), q = new Float64Array(nd), dg = new Float64Array(nd), fx = new Uint8Array(nd);
+      for (i = 0; i < nn; i++) { if (!act[i] || fixed[i]) { fx[3 * i] = fx[3 * i + 1] = fx[3 * i + 2] = 1; } }
+      for (var e = 0; e < ec; e++) for (a = 0; a < 8; a++) for (var c = 0; c < 3; c++) dg[3 * en[e * 8 + a] + c] += Ke[(3 * a + c) * 24 + 3 * a + c];
+      var u = new Float64Array(24), y = new Float64Array(24);
+      var mv = function (v, out) { out.fill(0); for (var e2 = 0; e2 < ec; e2++) { var o = e2 * 8, aa, bb, cc; for (aa = 0; aa < 8; aa++) { var nb = 3 * en[o + aa]; u[3 * aa] = v[nb]; u[3 * aa + 1] = v[nb + 1]; u[3 * aa + 2] = v[nb + 2]; } for (aa = 0; aa < 24; aa++) { var s = 0, row = aa * 24; for (bb = 0; bb < 24; bb++) s += Ke[row + bb] * u[bb]; y[aa] = s; } for (aa = 0; aa < 8; aa++) { var nb2 = 3 * en[o + aa]; out[nb2] += y[3 * aa]; out[nb2 + 1] += y[3 * aa + 1]; out[nb2 + 2] += y[3 * aa + 2]; } } for (cc = 0; cc < nd; cc++) if (fx[cc]) out[cc] = 0; };
+      for (i = 0; i < nd; i++) r[i] = fx[i] ? 0 : F[i]; var bn = 0; for (i = 0; i < nd; i++) bn += r[i] * r[i]; bn = Math.sqrt(bn) || 1;
+      for (i = 0; i < nd; i++) { z[i] = fx[i] ? 0 : r[i] / (dg[i] || 1); p[i] = z[i]; } var rz = 0; for (i = 0; i < nd; i++) rz += r[i] * z[i];
+      var it, res = 1, maxIt = d.maxIt || 2500;
+      for (it = 0; it < maxIt; it++) { mv(p, q); var pq = 0; for (i = 0; i < nd; i++) pq += p[i] * q[i]; if (!(pq > 0)) break; var al = rz / pq, rn = 0; for (i = 0; i < nd; i++) { x[i] += al * p[i]; r[i] -= al * q[i]; rn += r[i] * r[i]; } res = Math.sqrt(rn) / bn; if (it % 25 === 0) self.postMessage({ prog: Math.min(0.99, Math.log10(1 / Math.max(res, 1e-12)) / 6), it: it }); if (res < 1e-6) break; var rz2 = 0; for (i = 0; i < nd; i++) { z[i] = fx[i] ? 0 : r[i] / (dg[i] || 1); rz2 += r[i] * z[i]; } var be = rz2 / rz; rz = rz2; for (i = 0; i < nd; i++) p[i] = z[i] + be * p[i]; }
+      // stress at element centres (von Mises) and deflection
+      var vm = new Float32Array(ec), dfl = new Float32Array(ec), B0 = Bm(0, 0, 0), maxVM = 0, maxD = 0, imax = 0;
+      for (e = 0; e < ec; e++) { var eps = [0, 0, 0, 0, 0, 0], dm = 0; for (a = 0; a < 8; a++) { var nb3 = 3 * en[e * 8 + a]; u[3 * a] = x[nb3]; u[3 * a + 1] = x[nb3 + 1]; u[3 * a + 2] = x[nb3 + 2]; dm += Math.hypot(u[3 * a], u[3 * a + 1], u[3 * a + 2]); } dm /= 8; for (i = 0; i < 6; i++) { var sE = 0; for (j = 0; j < 24; j++) sE += B0[i * 24 + j] * u[j]; eps[i] = sE / h; } var sg2 = [0, 0, 0, 0, 0, 0]; for (i = 0; i < 6; i++) { var sS = 0; for (j = 0; j < 6; j++) sS += D[i][j] * eps[j]; sg2[i] = sS * E; } var v = Math.sqrt(0.5 * ((sg2[0] - sg2[1]) * (sg2[0] - sg2[1]) + (sg2[1] - sg2[2]) * (sg2[1] - sg2[2]) + (sg2[2] - sg2[0]) * (sg2[2] - sg2[0])) + 3 * (sg2[3] * sg2[3] + sg2[4] * sg2[4] + sg2[5] * sg2[5])); vm[e] = v; dfl[e] = dm; if (v > maxVM) { maxVM = v; imax = e; } if (dm > maxD) maxD = dm; }
+      self.postMessage({ done: true, vm: vm, dfl: dfl, ei: ei.subarray(0, ec), ec: ec, maxVM: maxVM, maxD: maxD, imax: imax, it: it, res: res, converged: res < 1e-4 });
+    };
+  }.toString() + ")()";
+  var MAT = { 'Steel S235': { E: 210000, nu: 0.3, fy: 235, rho: 7850 }, 'Steel S355': { E: 210000, nu: 0.3, fy: 355, rho: 7850 }, 'Aluminium 6061-T6': { E: 69000, nu: 0.33, fy: 240, rho: 2700 }, 'Timber (spruce, along grain)': { E: 11000, nu: 0.3, fy: 24, rho: 450 }, 'Plastic ABS': { E: 2200, nu: 0.38, fy: 40, rho: 1050 }, 'Plastic PLA (3D print)': { E: 3500, nu: 0.36, fy: 50, rho: 1250 }, 'Concrete C25': { E: 30000, nu: 0.2, fy: 25, rho: 2400 } };
+  var FEM = null;
+  function voxelize(body, target) {
+    var tris = CAD.solid.toPolys(body.solid), bx = body.solid.bbox(), mn = bx.min, mx = bx.max, ex = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+    var h = Math.cbrt(ex[0] * ex[1] * ex[2] / target); h = Math.max(h, Math.min(ex[0], ex[1], ex[2]) / 40);
+    var n = [0, 1, 2].map(function (k) { return Math.max(2, Math.ceil(ex[k] / h)); }); h = Math.max(ex[0] / n[0], ex[1] / n[1], ex[2] / n[2]); n = [0, 1, 2].map(function (k) { return Math.max(2, Math.ceil(ex[k] / h - 1e-6)); });
+    var nx = n[0], ny = n[1], nz = n[2], cols = new Array(nx * ny), solid = new Uint8Array(nx * ny * nz), i, j, k;
+    tris.forEach(function (t) { var p = t.pts, x0 = Math.min(p[0][0], p[1][0], p[2][0]), x1 = Math.max(p[0][0], p[1][0], p[2][0]), y0 = Math.min(p[0][1], p[1][1], p[2][1]), y1 = Math.max(p[0][1], p[1][1], p[2][1]);
+      var den = (p[1][1] - p[2][1]) * (p[0][0] - p[2][0]) + (p[2][0] - p[1][0]) * (p[0][1] - p[2][1]); if (Math.abs(den) < 1e-12) return;
+      for (i = Math.max(0, Math.floor((x0 - mn[0]) / h)); i <= Math.min(nx - 1, Math.floor((x1 - mn[0]) / h)); i++) for (j = Math.max(0, Math.floor((y0 - mn[1]) / h)); j <= Math.min(ny - 1, Math.floor((y1 - mn[1]) / h)); j++) {
+        var cx = mn[0] + (i + 0.5) * h, cy = mn[1] + (j + 0.5) * h, a = ((p[1][1] - p[2][1]) * (cx - p[2][0]) + (p[2][0] - p[1][0]) * (cy - p[2][1])) / den, b = ((p[2][1] - p[0][1]) * (cx - p[2][0]) + (p[0][0] - p[2][0]) * (cy - p[2][1])) / den, c = 1 - a - b;
+        if (a < 0 || b < 0 || c < 0) continue; (cols[i + nx * j] = cols[i + nx * j] || []).push(a * p[0][2] + b * p[1][2] + c * p[2][2]); } });
+    for (j = 0; j < ny; j++) for (i = 0; i < nx; i++) { var zs = cols[i + nx * j]; if (!zs) continue; zs.sort(function (a, b) { return a - b; }); for (var q = 0; q + 1 < zs.length; q += 2) { var k0 = Math.ceil((zs[q] - mn[2]) / h - 0.5), k1 = Math.floor((zs[q + 1] - mn[2]) / h - 0.5); for (k = Math.max(0, k0); k <= Math.min(nz - 1, k1); k++) solid[i + nx * (j + ny * k)] = 1; } }
+    var cnt = 0; for (i = 0; i < solid.length; i++) cnt += solid[i];
+    return { nx: nx, ny: ny, nz: nz, h: h, mn: mn, solid: solid, count: cnt };
+  }
+  var DIRS = { '+x': [1, 0, 0], '-x': [-1, 0, 0], '+y': [0, 1, 0], '-y': [0, -1, 0], '+z': [0, 0, 1], '-z': [0, 0, -1] };
+  function sideNodes(V, side) {
+    var nnx = V.nx + 1, nny = V.ny + 1, list = [], ax = 'xyz'.indexOf(side[1]), pos = side[0] === '+', i, j, k;
+    var cnt = [V.nx, V.ny, V.nz], has = function (ii, jj, kk) { return ii >= 0 && jj >= 0 && kk >= 0 && ii < V.nx && jj < V.ny && kk < V.nz && V.solid[ii + V.nx * (jj + V.ny * kk)]; };
+    // nodes that belong to an element whose face lies on the extreme solid layer along the axis
+    var ext = pos ? -1 : 1e9; for (k = 0; k < V.nz; k++) for (j = 0; j < V.ny; j++) for (i = 0; i < V.nx; i++) if (V.solid[i + V.nx * (j + V.ny * k)]) { var c = [i, j, k][ax]; ext = pos ? Math.max(ext, c) : Math.min(ext, c); }
+    var tol = 0; for (k = 0; k < V.nz; k++) for (j = 0; j < V.ny; j++) for (i = 0; i < V.nx; i++) { if (!V.solid[i + V.nx * (j + V.ny * k)]) continue; var cc = [i, j, k][ax]; if (Math.abs(cc - ext) > tol) continue; for (var a = 0; a < 8; a++) { var o = [a & 1, (a >> 1) & 1, (a >> 2) & 1]; if (o[ax] !== (pos ? 1 : 0)) continue; list.push((i + o[0]) + nnx * ((j + o[1]) + nny * (k + o[2]))); } }
+    return Array.from(new Set(list));
+  }
+  // ---------- GENERIC BEAM METHOD: any slender, constant-section part (rail, shaft, frame member, shelf board, handle ...) ----------
+  var BEAM = null;
+  function slenderInfo(body) {
+    var bx = body.solid.bbox(), ex = [0, 1, 2].map(function (k) { return bx.max[k] - bx.min[k]; }), a = ex.indexOf(Math.max.apply(null, ex)), others = [0, 1, 2].filter(function (k) { return k !== a; });
+    var ratio = ex[a] / Math.max(ex[others[0]], ex[others[1]], 1e-9); return { a: a, u: others[0], v: others[1], L: ex[a], ratio: ratio, slender: ratio >= 5, mn: bx.min, mx: bx.max };
+  }
+  function sectionProps(body, si) {
+    var tr = CAD.solid.toPolys(body.solid), a = si.a, u = si.u, v = si.v, V = 0, mu = 0, mv = 0, Iuu = 0, Ivv = 0, Iuv = 0, lat = 0, i, p, q, r;
+    for (i = 0; i < tr.length; i++) {
+      var pts = tr[i].pts; p = pts[0]; q = pts[1]; r = pts[2];
+      var cr = [(q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1]), (q[2] - p[2]) * (r[0] - p[0]) - (q[0] - p[0]) * (r[2] - p[2]), (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])], ar = Math.hypot(cr[0], cr[1], cr[2]) / 2;
+      if (ar > 0 && Math.abs(cr[a]) / (2 * ar) < 0.02) lat += ar;
+      var vol = (p[0] * cr[0] + p[1] * cr[1] + p[2] * cr[2]) / 6; V += vol;
+      var pu = [p[u], q[u], r[u]], pv = [p[v], q[v], r[v]]; mu += vol * (pu[0] + pu[1] + pu[2]) / 4; mv += vol * (pv[0] + pv[1] + pv[2]) / 4;
+      Iuu += vol / 10 * (pu[0] * pu[0] + pu[1] * pu[1] + pu[2] * pu[2] + pu[0] * pu[1] + pu[0] * pu[2] + pu[1] * pu[2]);
+      Ivv += vol / 10 * (pv[0] * pv[0] + pv[1] * pv[1] + pv[2] * pv[2] + pv[0] * pv[1] + pv[0] * pv[2] + pv[1] * pv[2]);
+      Iuv += vol / 20 * (pu[0] * pv[0] + pu[1] * pv[1] + pu[2] * pv[2] + (pu[0] + pu[1] + pu[2]) * (pv[0] + pv[1] + pv[2]));
+    }
+    var L = si.L, A = V / L, cu = mu / V, cv = mv / V;
+    var Iu = (Iuu - V * cu * cu) / L, Iv = (Ivv - V * cv * cv) / L, Iuv0 = (Iuv - V * cu * cv) / L;      // Iu = ∫u² dA , Iv = ∫v² dA
+    var P = lat / L, t = 2 * A / Math.max(P, 1e-9), tmin = Math.min(si.mx[u] - si.mn[u], si.mx[v] - si.mn[v]), J = t < 0.2 * tmin ? (P / 2) * t * t * t / 3 : Math.pow(A, 4) / (40 * Math.max(Iu + Iv, 1e-9));
+    return { A: A, Iy: Iu, Iz: Iv, J: J, cz: Math.max(si.mx[u] - cu, cu - si.mn[u]), cy: Math.max(si.mx[v] - cv, cv - si.mn[v]), Ixy: Iuv0, V: Math.abs(V), thin: t < 0.2 * tmin, cu: cu, cv: cv };
+  }
+  function parseList(t) { return String(t || '').split(/[,;\s]+/).map(Number).filter(function (x) { return isFinite(x); }); }
+  function parseLoads(t) {          // lines or ';' separated:  position(mm) : force(N) : direction(+x -y -z ...)    position may be 'mid' or 'end'
+    var out = []; String(t || '').split(/[\n;]+/).forEach(function (ln) { ln = ln.trim(); if (!ln) return; var p = ln.split(':').map(function (s) { return s.trim(); }); if (p.length < 2) return; var d = (p[2] || '-z').toLowerCase(); out.push({ pos: p[0], F: Math.abs(+p[1]) || 0, dir: DIRS[d] ? d : '-z' }); });
+    return out;
+  }
+  function beamRun(sec, mat, L, o, loads, supPos, movePos) {
+    var pts = {}; pts[0] = 1; pts[L] = 1; supPos.forEach(function (s) { pts[s] = 1; }); loads.forEach(function (l, k) { var z = (k === 0 && movePos != null) ? movePos : l.z; pts[z] = 1; });
+    var step = L / 40, zs = Object.keys(pts).map(Number).sort(function (a, b) { return a - b; }), all = [], k;
+    for (k = 0; k < zs.length - 1; k++) { var n = Math.max(1, Math.ceil((zs[k + 1] - zs[k]) / step)); for (var j = 0; j < n; j++) all.push(zs[k] + (zs[k + 1] - zs[k]) * j / n); } all.push(zs[zs.length - 1]);
+    var nodes = all.map(function (z) { return [0, 0, z]; }), idx = function (z) { var b = 0, bd = 1e18; all.forEach(function (q, i) { var d = Math.abs(q - z); if (d < bd) { bd = d; b = i; } }); return b; };
+    var members = []; for (k = 0; k < nodes.length - 1; k++) members.push({ i: k, j: k + 1, sec: sec, mat: mat, name: 'seg' + k });
+    var sup = {}; supPos.forEach(function (s, q) { var n = idx(s), d = o.supDefs[q]; sup[n] = (sup[n] || [0, 0, 0, 0, 0, 0]).map(function (x, t) { return x || d[t]; }); });
+    if (o._twistFix) { var f0 = idx(supPos[0]); sup[f0] = (sup[f0] || [0, 0, 0, 0, 0, 0]).slice(); sup[f0][5] = 1; }
+    var F = loads.map(function (l, kk) { var z = (kk === 0 && movePos != null) ? movePos : l.z, d = DIRS[l.dir]; var fu = d[BEAM_AX.u] * l.F, fv = d[BEAM_AX.v] * l.F; return { n: idx(z), F: [fu, fv, d[BEAM_AX.a] * l.F, 0, 0, (l.du || 0) * fv - (l.dv || 0) * fu] }; });
+    return CAD.fea.analyze({ nodes: nodes, members: members, supports: sup, loads: F, selfWeight: !!o.gravity });
+  }
+  var BEAM_AX = null;
+  function pickLoadPoints(body, si, msg) {
+    return new Promise(function (res) {
+      var P = G.PRISM, cv = document.querySelector('#viewport canvas'), pts = [], bar = document.createElement('div');
+      bar.style.cssText = 'position:fixed;z-index:2147482000;left:50%;top:70px;transform:translateX(-50%);background:#0f1828;color:#e6edf8;border:1px solid #ffb454;border-radius:10px;padding:8px 12px;font:13px system-ui,sans-serif;display:flex;gap:10px;align-items:center';
+      bar.innerHTML = '<span id="aakPKt">' + msg + '</span><button id="aakPKd" style="background:#ffb454;color:#111;border:0;border-radius:6px;padding:4px 10px;cursor:pointer">Done</button><button id="aakPKc" style="background:#1d2d4d;color:#e6edf8;border:1px solid #33466b;border-radius:6px;padding:4px 10px;cursor:pointer">Cancel</button>';
+      document.body.appendChild(bar);
+      var fin = function (v) { cv && cv.removeEventListener('pointerdown', dn, true); document.removeEventListener('keydown', kd, true); bar.remove(); res(v); };
+      var kd = function (e) { if (e.key === 'Escape') fin(null); else if (e.key === 'Enter') fin(pts); };
+      var dn = function (e) { if (e.button !== 0) return; e.preventDefault(); e.stopImmediatePropagation(); var rc = cv.getBoundingClientRect(), x = e.clientX - rc.left, y = e.clientY - rc.top, M = P.R.matrices(), ray = P.R.ray(x, y, M), best = null;
+        bodies().forEach(function (bd) { CAD.solid.toPolys(bd.solid).forEach(function (tr) { var q = tr.pts, e1 = [q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]], e2 = [q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]], d = ray.d,
+          pv = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]], det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2]; if (Math.abs(det) < 1e-12) return;
+          var tv = [ray.o[0] - q[0][0], ray.o[1] - q[0][1], ray.o[2] - q[0][2]], uu = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det; if (uu < 0 || uu > 1) return;
+          var qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]], vv = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) / det; if (vv < 0 || uu + vv > 1) return;
+          var t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det; if (t > 0 && (!best || t < best.t)) { var nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], nl = Math.hypot(nn[0], nn[1], nn[2]) || 1; nn = nn.map(function (c) { return c / nl; }); if (nn[0] * d[0] + nn[1] * d[1] + nn[2] * d[2] > 0) nn = nn.map(function (c) { return -c; }); best = { t: t, n: nn }; } }); });
+        if (!best) { P.toast('Click on the part itself', true); return; } var pt = [ray.o[0] + ray.d[0] * best.t, ray.o[1] + ray.d[1] * best.t, ray.o[2] + ray.d[2] * best.t], n = best.n;
+        pts.push({ p: pt, n: n }); document.getElementById('aakPKt').textContent = pts.length + ' load point' + (pts.length > 1 ? 's' : '') + ' placed. Click more, or press Done.'; };
+      document.getElementById('aakPKd').onclick = function () { fin(pts); }; document.getElementById('aakPKc').onclick = function () { fin(null); };
+      cv.addEventListener('pointerdown', dn, true); document.addEventListener('keydown', kd, true);
+    });
+  }
+  async function beamStrength(body, si, o0) {
+    var P = G.PRISM, o = Object.assign({ mat: 'Steel S235', sup: '', hold: 'fixed', pin: '+z', pickS: false, loads: '', pick: true, force: 500, ldir: 'into', motion: 'static', drop: 0, gravity: true, sf: 2, fast: 2000 }, o0 || {});
+    var sp = sectionProps(body, si), AX = 'XYZ'[si.a];
+    if (!o0) {
+      var v = await P.dialog('Strength test · ' + body.name, [
+        { key: 'mat', label: 'Material', value: o.mat, options: Object.keys(MAT).map(function (k) { return [k, k + ' (E ' + MAT[k].E + ' MPa, yield ' + MAT[k].fy + ' MPa)']; }) },
+        { key: 'hold', label: 'Kind of joint where it is held', value: o.hold, options: [['fixed', 'Rigid: welded, clamped or bolted hard'], ['hinge', 'Hinge: turns about one pin, cannot move'], ['pinned', 'Ball / point rest: can turn any way, cannot move'], ['slide', 'Slide: free along its length, held sideways'], ['roller', 'Roller / rests on a face: held only against the face']], help: 'Pick what the joint really allows. A door hinge = Hinge. A bolt through a bracket = Rigid or Ball. A part resting on a shelf = Roller.' },
+        { key: 'pin', label: 'Hinge pin runs along (hinge only)', value: o.pin, options: [['+x', 'X'], ['+y', 'Y'], ['+z', 'Z (vertical)']] },
+        { key: 'pickS', label: 'I will click the joint points on the part (before loads)', value: o.pickS, type: 'checkbox', help: 'Click every place where it is held: hinge points, bolts, rests. Or leave this off and type positions below.' },
+        { key: 'sup', label: 'Or type joints: mm from the low end of the ' + AX + ' axis, optional :kind', value: o.sup, help: 'e.g. 0, 1500  or  0:hinge, 1500:slide. Kinds: fixed hinge pinned slide roller. Empty = both ends. Length ' + si.L.toFixed(0) + ' mm.' },
+        { key: 'pick', label: 'I will click where the load acts (next step)', value: o.pick, type: 'checkbox', help: 'After OK, click one or more points on the part. Each click becomes one load of the size below.' },
+        { key: 'force', label: 'Load at each clicked point (N)', value: o.force, help: '1 kg ≈ 10 N, a person ≈ 800 N.' },
+        { key: 'ldir', label: 'Load pushes', value: o.ldir, options: [['into', 'Into the surface I click'], ['-z', 'Down (−Z)'], ['+z', 'Up (+Z)'], ['+x', '+X'], ['-x', '−X'], ['+y', '+Y'], ['-y', '−Y']] },
+        { key: 'motion', label: 'What the load does', value: o.motion, options: [['static', 'Stays still (standing / hanging)'], ['slide', 'Moves slowly along the part'], ['startstop', 'Moves, with starts, stops and jerks'], ['shock', 'Dropped or hits suddenly (shock)'], ['cycles', 'Repeats many times (fatigue)']], help: 'Aakar scales the load for motion and, when it moves, tries every position along the part to find the worst one.' },
+        { key: 'drop', label: 'Drop height for shock (mm, 0 = worst-case ×2)', value: o.drop },
+        { key: 'loads', label: '…or type loads  (position : newtons : direction)', value: o.loads, help: 'Optional. One per line or separated by ;  Position in mm, or mid / end. Example: mid:800:-z ; 300:200:+x.' },
+        { key: 'gravity', label: 'Include own weight', value: o.gravity, type: 'checkbox' },
+        { key: 'sf', label: 'Safety factor wanted', value: o.sf, help: '2 for static loads; 3–5 for people or lifting.' },
+        { key: 'fast', label: 'One fastener can carry (N)', value: o.fast, help: 'From the datasheet of your screw / bolt. Used to count fasteners per support.' }
+      ], { note: 'Beam model using this part’s real cross-section (' + (sp.thin ? 'thin-walled profile' : 'solid profile') + ', area ' + sp.A.toFixed(0) + ' mm²). Screening, not a certified result.' }); if (!v) return; o = Object.assign(o, v, { sf: +v.sf, fast: +v.fast, force: +v.force, drop: +v.drop || 0 });
+      o.pickedS = []; if (o.pickS) { var ps = await pickLoadPoints(body, si, 'Click each place where the part is held (hinge, bolt, rest).'); if (ps === null) return; o.pickedS = ps; }
+      o.picked = []; if (o.pick) { var pk = await pickLoadPoints(body, si, 'Click on the part where the load acts. Click as many points as you like.'); if (pk === null) return; o.picked = pk; }
+    }
+    if (o0 && o0.interactive) { o.pickedS = []; o.picked = []; var pa = await pickLoadPoints(body, si, 'Click where the part is held.'); if (pa === null) return; o.pickedS = pa; var pb = await pickLoadPoints(body, si, 'Click where the load acts.'); if (pb === null) return; o.picked = pb; }
+    BEAM_AX = si; var m = MAT[o.mat] || MAT['Steel S235'], mat = { E: m.E, G: m.E / (2 * (1 + m.nu)), fy: m.fy, rho: m.rho * 1e-9 }, L = si.L, lo = si.mn[si.a];
+    var SK = ['fixed', 'hinge', 'pinned', 'slide', 'roller'], sups = [];
+    String(o.sup || '').split(/[,;\s]+/).forEach(function (t) { if (!t) return; var q = t.split(':'), z = +q[0]; if (isFinite(z)) sups.push({ z: Math.max(0, Math.min(L, z)), k: SK.indexOf((q[1] || '').toLowerCase()) >= 0 ? q[1].toLowerCase() : o.hold }); });
+    (o.pickedS || []).forEach(function (pk) { var best = 0, bv = -1; [0, 1, 2].forEach(function (k) { if (Math.abs(pk.n[k]) > bv) { bv = Math.abs(pk.n[k]); best = k; } }); sups.push({ z: Math.max(0, Math.min(L, pk.p[si.a] - si.mn[si.a])), k: o.hold, nax: best }); });
+    if (!sups.length) sups = [{ z: 0, k: o.hold }, { z: L, k: o.hold }];
+    sups.sort(function (a, b) { return a.z - b.z; }); var supPos = sups.map(function (x) { return x.z; });
+    var mapAx = function (g) { return g === si.a ? 2 : g === si.u ? 0 : 1; }, pinG = { '+x': 0, '+y': 1, '+z': 2 }[o.pin || '+z'] || 0;
+    o.supDefs = sups.map(function (x) { var d = [0, 0, 0, 0, 0, 0], k = x.k; if (k === 'fixed') d = [1, 1, 1, 1, 1, 1]; else if (k === 'hinge') { d = [1, 1, 1, 1, 1, 1]; d[3 + mapAx(pinG)] = 0; } else if (k === 'pinned') d = [1, 1, 1, 0, 0, 1]; else if (k === 'slide') d = [1, 1, 0, 0, 0, 1]; else { var ix = x.nax != null ? mapAx(x.nax) : 0; d[ix] = 1; d[5] = 1; if (ix !== 2) d[2] = 0; } return d; });
+    var loads = parseLoads(o.loads).map(function (l) { var z = /^mid/i.test(l.pos) ? L / 2 : /^end/i.test(l.pos) ? L : Math.max(0, Math.min(L, +l.pos || 0)); return Object.assign(l, { z: z, du: 0, dv: 0 }); });
+    (o.picked || []).forEach(function (pk) { var d = o.ldir === 'into' ? (function () { var best = '-z', bv = -1; ['+x', '-x', '+y', '-y', '+z', '-z'].forEach(function (k) { var dv2 = DIRS[k], c = -(dv2[0] * pk.n[0] + dv2[1] * pk.n[1] + dv2[2] * pk.n[2]); if (c > bv) { bv = c; best = k; } }); return best; })() : o.ldir;
+      loads.push({ pos: 'pick', F: o.force, dir: d, z: Math.max(0, Math.min(L, pk.p[si.a] - si.mn[si.a])), du: pk.p[si.u] - sp.cu, dv: pk.p[si.v] - sp.cv }); });
+    if (!loads.length && !o.gravity) return P.toast('Add at least one load, or tick own weight.', true);
+    var MO = { static: [1, false], slide: [1.25, true], startstop: [1.5, true], shock: [2, false], cycles: [1, false] }[o.motion] || [1, false], dynF = MO[0], scanOn = MO[1];
+    if (o.motion === 'shock' && o.drop > 0 && loads.length) { var r0 = beamRun(sp, mat, L, o, loads, supPos, null), d0 = 0; r0.disp.forEach(function (d) { d0 = Math.max(d0, Math.hypot(d[0], d[1], d[2])); }); dynF = 1 + Math.sqrt(1 + 2 * o.drop / Math.max(d0, 1e-3)); }
+    loads.forEach(function (l) { l.F = l.F * dynF; });
+    var worst = null, at = null, runs = (scanOn && loads.length) ? 21 : 1, k;
+    for (k = 0; k < runs; k++) { var mp = (scanOn && loads.length) ? L * k / (runs - 1) : null; var r; try { r = beamRun(sp, mat, L, o, loads, supPos, mp); } catch (e) { try { o._twistFix = true; r = beamRun(sp, mat, L, o, loads, supPos, mp); } catch (e2) { return P.toast('Not held firmly enough to be stable (' + e2.message + '). Add another joint or make one rigid.', true); } }
+      var sg = 0, dd = 0, ds = 0; r.members.forEach(function (mm) { mm.samples.forEach(function (s) { sg = Math.max(sg, s.sig); }); }); r.disp.forEach(function (d) { dd = Math.max(dd, Math.hypot(d[0], d[1])); });
+      var sc = sg * 1 + dd * 1e-6; if (!worst || sc > worst.sc) { worst = { sc: sc, sig: sg, defl: dd, res: r, at: mp }; } }
+    var rs = worst.res, SFv = worst.sig > 0 ? mat.fy / worst.sig : 99, n = 0, rows = [], esc = function (t) { return String(t).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); };
+    var verdict = SFv >= o.sf ? ['ok', 'Strong enough', ''] : SFv >= 1 ? ['warn', 'Marginal: below your safety factor', ''] : ['bad', 'Will bend permanently or break', ''];
+    var reacts = Object.keys(rs.reactions).map(function (nk) { var q = rs.reactions[nk]; return { z: rs.members.length ? (nk == 0 ? 0 : 0) : 0, F: Math.hypot(q[0], q[1], q[2]), q: q, n: +nk }; });
+    var nodeZ = {}; rs.members.forEach(function (mm) { }); 
+    var lim = L / 300, bendTxt = worst.defl.toFixed(2) + ' mm (1/' + Math.round(L / Math.max(worst.defl, 1e-9)) + ' of the length; common limit 1/300 = ' + lim.toFixed(1) + ' mm)';
+    BEAM = { body: body, si: si, supPos: supPos, loads: loads, worstAt: worst.at, L: L, lo: lo, sec: sp, reacts: reacts, o: o, mat: m };
+    if (!card) show(); DATA = null; SUP = null; FEM = null;
+    var supLines = supPos.map(function (s, i) { var key = Object.keys(rs.reactions).sort(function (x, y) { return x - y; })[i]; var q = key != null ? rs.reactions[key] : [0, 0, 0], F = Math.hypot(q[0], q[1], q[2]); return { s: s, F: F, nf: Math.max(1, Math.ceil(F / (o.fast / o.sf))) }; });
+    card.innerHTML = '<h4><span>Strength test · ' + esc(body.name) + '</span><span class="x" data-x>✕</span></h4><small>Beam model · ' + esc(o.mat) + ' · length ' + L.toFixed(0) + ' mm along ' + AX + ' · held at ' + supPos.map(function (s) { return s.toFixed(0); }).join(', ') + ' mm' + (o.gravity ? ' · own weight ' + (sp.V * m.rho * 9.81e-9).toFixed(1) + ' N' : '') + '</small>' +
+      '<div class="f"><span>⟳</span><span><b>' + ({ static: 'Load stays still', slide: 'Load moves slowly along the part', startstop: 'Load moves with starts, stops and jerks', shock: 'Shock / sudden load', cycles: 'Load repeats many times' }[o.motion]) + (dynF !== 1 ? ' · load ×' + dynF.toFixed(2) : '') + '</b><small>' + loads.length + ' load' + (loads.length === 1 ? '' : 's') + (scanOn ? ', tried at 21 positions along the part' : '') + (o.motion === 'cycles' ? '. For many repeats keep stress under about ' + Math.round(0.3 * m.fy) + ' MPa (' + (worst.sig <= 0.3 * m.fy ? 'you are under it' : 'you are OVER it: it may crack over time') + ').' : '') + '</small></span></div>' +
+      '<div class="f ' + verdict[0] + '"><span>' + (verdict[0] === 'ok' ? '✔' : verdict[0] === 'warn' ? '⚠' : '✖') + '</span><span><b>' + verdict[1] + '</b><small>Peak stress ' + worst.sig.toFixed(1) + ' MPa = ' + (100 * worst.sig / m.fy).toFixed(0) + '% of yield (' + m.fy + ' MPa). Safety factor ' + SFv.toFixed(2) + ' (wanted ' + o.sf + ').' + (worst.at != null ? ' Worst when the load is at ' + worst.at.toFixed(0) + ' mm.' : '') + '</small></span></div>' +
+      '<div class="f ' + (worst.defl <= lim ? 'ok' : 'warn') + '"><span>↧</span><span><b>Bends ' + worst.defl.toFixed(2) + ' mm at most</b><small>' + bendTxt + '</small></span></div>' +
+      '<div class="f"><span>⚖</span><span><b>Safe load about ' + Math.round(loads.reduce(function (s, l) { return s + l.F; }, 0) * (m.fy / o.sf) / Math.max(worst.sig, 1e-9)) + ' N</b><small>Total of your loads scaled until the safety factor ' + o.sf + ' is just met (own weight kept as is).</small></span></div>' +
+      supLines.map(function (r) { return '<div class="f ' + (r.nf > 3 ? 'warn' : 'ok') + '"><span>⚓</span><span><b>Support at ' + r.s.toFixed(0) + ' mm pulls with ' + Math.round(r.F) + ' N</b><small>Needs about ' + r.nf + ' fastener' + (r.nf > 1 ? 's' : '') + ' of ' + o.fast + ' N each (with safety factor).</small></span></div>'; }).join('') +
+      (o._twistFix ? '<div class="f warn"><span>⚠</span><span><b>Twisting was assumed held</b><small>Your joints let the part spin freely about its own length, so Aakar assumed one joint stops that spin. Add a joint that resists twisting if this is not true.</small></span></div>' : '') + '<div class="f"><span>ⓘ</span><span><b>Section used</b><small>Area ' + sp.A.toFixed(0) + ' mm² · stiffness about the two axes ' + (sp.Iy / 1e4).toFixed(2) + ' and ' + (sp.Iz / 1e4).toFixed(2) + ' ×10⁴ mm⁴ · ' + (Math.abs(sp.Ixy) > 0.05 * Math.sqrt(sp.Iy * sp.Iz) ? 'unsymmetric (twists a bit more than shown)' : 'symmetric') + '. Local dents under rollers or screws and buckling of thin walls are not included.</small></span></div>' +
+      '<button data-e>Edit…</button>';
+    card.querySelector('[data-x]').onclick = hide; card.querySelector('[data-e]').onclick = function () { beamStrength(body, si, null); }; card.style.display = 'block'; P.redraw(); return BEAM;
+  }
+  async function strength(o0) {
+    var P = G.PRISM, sel = P.st.sel, body = sel && (sel.bodyId ? P.bodyByKey(sel.bodyId) : (sel.bodyIds && P.bodyByKey(sel.bodyIds[0]))) || bodies()[0];
+    if (!body) return P.toast('Select a body first', true);
+    var si0 = slenderInfo(body); if ((!o0 && si0.slender) || (o0 && o0.method === 'beam')) { if (!o0 || o0.method !== 'solid') return beamStrength(body, si0, o0 && o0.method === 'beam' ? o0 : null); }
+    var o = Object.assign({ mat: 'Steel S235', fixed: '-x', load: '+x', dir: '-z', force: 1000, res: 'normal', sf: 2, gravity: false }, o0 || {});
+    if (!o0) { var v = await P.dialog('Strength map · ' + body.name, [
+      { key: 'mat', label: 'Material', value: o.mat, options: Object.keys(MAT).map(function (k) { return [k, k + ' (E ' + MAT[k].E + ' MPa, yield ' + MAT[k].fy + ' MPa)']; }) },
+      { key: 'fixed', label: 'Held fixed on side', value: o.fixed, options: [['-x', 'Left (−X)'], ['+x', 'Right (+X)'], ['-y', 'Front (−Y)'], ['+y', 'Back (+Y)'], ['-z', 'Bottom (−Z)'], ['+z', 'Top (+Z)']], help: 'The side bolted, welded or clamped to something solid.' },
+      { key: 'load', label: 'Load pushes on side', value: o.load, options: [['+x', 'Right (+X)'], ['-x', 'Left (−X)'], ['+y', 'Back (+Y)'], ['-y', 'Front (−Y)'], ['+z', 'Top (+Z)'], ['-z', 'Bottom (−Z)']] },
+      { key: 'dir', label: 'Load direction', value: o.dir, options: [['-z', 'Down (−Z)'], ['+z', 'Up (+Z)'], ['+x', '+X'], ['-x', '−X'], ['+y', '+Y'], ['-y', '−Y']] },
+      { key: 'force', label: 'Load (N)', value: o.force, help: '1 kg ≈ 10 N, a person ≈ 800 N.' },
+      { key: 'gravity', label: 'Include own weight', value: o.gravity, type: 'checkbox' },
+      { key: 'res', label: 'Detail', value: o.res, options: [['fast', 'Fast (~6 000 cells)'], ['normal', 'Normal (~20 000 cells)'], ['fine', 'Fine (~50 000 cells, slower)']] },
+      { key: 'sf', label: 'Safety factor wanted', value: o.sf, help: '2 is common for static loads; 3–5 for people or lifting.' }
+    ], { note: 'Voxel finite elements, linear elastic. Indicative, not a certified result. Sharp corners and point loads show exaggerated stress.' }); if (!v) return; o = Object.assign(o, v, { force: +v.force, sf: +v.sf }); }
+    css(); var N = { fast: 6000, normal: 20000, fine: 50000 }[o.res] || 20000, vox = voxelize(body, N), m = MAT[o.mat] || MAT['Steel S235'];
+    if (vox.count < 20) return P.toast('This body is too thin or small for the chosen detail. Use Fine, or check a thicker part.', true);
+    var nnx = vox.nx + 1, nny = vox.ny + 1, nn = nnx * nny * (vox.nz + 1), fixedN = new Uint8Array(nn), F = new Float64Array(3 * nn);
+    sideNodes(vox, o.fixed).forEach(function (n) { fixedN[n] = 1; });
+    var ln = sideNodes(vox, o.load).filter(function (n) { return !fixedN[n]; }), dv = DIRS[o.dir] || [0, 0, -1]; if (!ln.length) ln = sideNodes(vox, o.load);
+    ln.forEach(function (n) { for (var k = 0; k < 3; k++) F[3 * n + k] += dv[k] * o.force / ln.length; });
+    if (o.gravity) { var wv = m.rho * 9.81e-9 * vox.h * vox.h * vox.h / 8; for (var k3 = 0; k3 < vox.nz; k3++) for (var j3 = 0; j3 < vox.ny; j3++) for (var i3 = 0; i3 < vox.nx; i3++) if (vox.solid[i3 + vox.nx * (j3 + vox.ny * k3)]) for (var a3 = 0; a3 < 8; a3++) { var n3 = (i3 + (a3 & 1)) + nnx * ((j3 + ((a3 >> 1) & 1)) + nny * (k3 + ((a3 >> 2) & 1))); F[3 * n3 + 2] -= wv; } }
+    if (!card) show(); DATA = null; SUP = null; FEM = null; card.innerHTML = '<h4><span>Strength map</span><span class="x" data-x>✕</span></h4><small>' + vox.count + ' cells of ' + vox.h.toFixed(1) + ' mm. Solving…</small><div class="f"><span>⏳</span><span id="aakLCprog"><b>Working</b><small>0%</small></span></div>';
+    card.querySelector('[data-x]').onclick = hide; card.style.display = 'block';
+    var w = new Worker(URL.createObjectURL(new Blob([FEMSRC], { type: 'text/javascript' })));
+    return new Promise(function (res) {
+      w.onmessage = function (ev) { var d = ev.data; if (d.prog != null) { var pe = document.getElementById('aakLCprog'); if (pe) pe.lastChild.textContent = Math.round(d.prog * 100) + '% (iteration ' + d.it + ')'; return; } w.terminate();
+        FEM = { vox: vox, d: d, o: o, m: m, body: body, mode: 'stress' }; finishFEM(); res(FEM); };
+      w.onerror = function (e) { P.toast('Strength map failed: ' + e.message, true); w.terminate(); res(null); };
+      w.postMessage({ nx: vox.nx, ny: vox.ny, nz: vox.nz, h: vox.h, E: m.E, nu: m.nu, solid: vox.solid, fixed: fixedN, F: F, maxIt: 3000 });
+    });
+  }
+  function finishFEM() {
+    var d = FEM.d, o = FEM.o, m = FEM.m, vox = FEM.vox, sf = d.maxVM > 0 ? m.fy / d.maxVM : 99, allow = o.force * (m.fy / o.sf) / Math.max(d.maxVM, 1e-9), diag = Math.hypot(vox.nx, vox.ny, vox.nz) * vox.h, esc = function (t) { return String(t).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); };
+    var verdict = sf >= o.sf ? ['ok', 'Strong enough', 'Peak stress ' + d.maxVM.toFixed(1) + ' MPa is ' + (100 * d.maxVM / m.fy).toFixed(0) + '% of yield (' + m.fy + ' MPa).'] : sf >= 1 ? ['warn', 'Marginal: below your safety factor', 'Peak stress ' + d.maxVM.toFixed(1) + ' MPa, yield ' + m.fy + ' MPa.'] : ['bad', 'Will yield (permanent bend) or break', 'Peak stress ' + d.maxVM.toFixed(1) + ' MPa is above yield ' + m.fy + ' MPa.'];
+    card.innerHTML = '<h4><span>Strength map · ' + esc(FEM.body.name) + '</span><span class="x" data-x>✕</span></h4><small>' + esc(o.mat) + ' · fixed ' + o.fixed + ' · ' + o.force + ' N ' + o.dir + ' on ' + o.load + (o.gravity ? ' + own weight' : '') + '</small>' +
+      '<div class="f ' + verdict[0] + '"><span>' + (verdict[0] === 'ok' ? '✔' : verdict[0] === 'warn' ? '⚠' : '✖') + '</span><span><b>' + verdict[1] + '</b><small>' + verdict[2] + ' Safety factor ' + sf.toFixed(2) + ' (wanted ' + o.sf + ').</small></span></div>' +
+      '<div class="f"><span>↧</span><span><b>Bends ' + d.maxD.toFixed(2) + ' mm at most</b><small>That is 1/' + Math.round(diag / Math.max(d.maxD, 1e-9)) + ' of the part’s size (a common limit is 1/300).</small></span></div>' +
+      '<div class="f"><span>⚖</span><span><b>Safe load about ' + Math.round(allow) + ' N</b><small>The load that keeps your safety factor of ' + o.sf + '. Stress here grows in step with the load.</small></span></div>' +
+      (d.converged ? '' : '<div class="f warn"><span>⚠</span><span><b>Solver did not fully converge</b><small>The part may be floating (not enough fixed area) or too thin for this detail. Try Fine.</small></span></div>') +
+      '<div class="f"><span>🎨</span><span><b>Colour map</b><small>Blue = low stress, red = high. <span style="color:#ffb454">Orange ring</span> = the worst spot.</small><br><button data-m="stress">Stress</button><button data-m="defl">Bending</button><button data-m="off">Off</button><button data-r>Change inputs…</button></span></div><small>Indicative only: coarse cells, linear material, perfect joints. Not an engineer’s sign-off.</small>';
+    card.querySelector('[data-x]').onclick = hide;
+    card.querySelectorAll('[data-m]').forEach(function (bn) { bn.onclick = function () { FEM.mode = bn.dataset.m; G.PRISM.redraw(); }; });
+    card.querySelector('[data-r]').onclick = function () { strength(); };
+    G.PRISM.redraw();
+  }
+  function colour(t) { t = Math.max(0, Math.min(1, t)); var r = t < 0.5 ? 0 : (t - 0.5) * 2, g = t < 0.5 ? t * 2 : 1 - (t - 0.5) * 1.2, b = t < 0.5 ? 1 - t * 1.4 : 0; return 'rgb(' + Math.round(255 * r) + ',' + Math.round(255 * Math.max(0, g)) + ',' + Math.round(255 * Math.max(0, b)) + ')'; }
+  function drawFEM(M, P, out) {
+    if (!FEM || FEM.mode === 'off') return out; var d = FEM.d, V = FEM.vox, vals = FEM.mode === 'defl' ? d.dfl : d.vm, mxv = (FEM.mode === 'defl' ? d.maxD : d.maxVM) || 1, st = FEM._surf;
+    if (!st) { st = FEM._surf = []; var idx = function (i, j, k) { return i < 0 || j < 0 || k < 0 || i >= V.nx || j >= V.ny || k >= V.nz ? 0 : V.solid[i + V.nx * (j + V.ny * k)]; };
+      for (var e = 0; e < d.ec; e++) { var id = d.ei[e], i = id % V.nx, j = Math.floor(id / V.nx) % V.ny, k = Math.floor(id / (V.nx * V.ny)); var nrm = null; [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].forEach(function (nv) { if (!idx(i + nv[0], j + nv[1], k + nv[2])) { if (!nrm) nrm = nv.slice(); else { nrm = nrm.map(function (x, q) { return x + nv[q]; }); } } }); if (nrm) st.push([e, V.mn[0] + (i + 0.5) * V.h, V.mn[1] + (j + 0.5) * V.h, V.mn[2] + (k + 0.5) * V.h, nrm]); } }
+    var ptsz = Math.max(2.5, Math.min(9, P.R.pixelSize ? 0 : 4)), q0 = null, pxh;
+    var drawn = [];
+    st.forEach(function (s) { var p = [s[1], s[2], s[3]], q = P.R.project(p, M); if (!(q[3] > 0)) return; var nrm = s[4], p2 = [p[0] + nrm[0] * V.h, p[1] + nrm[1] * V.h, p[2] + nrm[2] * V.h], q2 = P.R.project(p2, M); if (!(q2[2] < q[2])) return; drawn.push([q[2], q[0], q[1], s[0], q2[0] - q[0], q2[1] - q[1]]); });
+    drawn.sort(function (a, b) { return b[0] - a[0]; }); var px = P.R.pixelSize ? P.R.pixelSize([FEM.vox.mn[0], FEM.vox.mn[1], FEM.vox.mn[2]], M) : 1, rs = Math.max(2.5, Math.min(14, V.h / Math.max(px, 1e-6) * 0.62));
+    drawn.forEach(function (a) { out += '<rect x="' + (a[1] - rs).toFixed(1) + '" y="' + (a[2] - rs).toFixed(1) + '" width="' + (2 * rs).toFixed(1) + '" height="' + (2 * rs).toFixed(1) + '" fill="' + colour(vals[a[3]] / mxv) + '" opacity=".92"/>'; });
+    var im = d.imax, id2 = d.ei[im], ii = id2 % V.nx, jj = Math.floor(id2 / V.nx) % V.ny, kk = Math.floor(id2 / (V.nx * V.ny)), qm = P.R.project([V.mn[0] + (ii + 0.5) * V.h, V.mn[1] + (jj + 0.5) * V.h, V.mn[2] + (kk + 0.5) * V.h], M);
+    if (qm[3] > 0) out += '<circle cx="' + qm[0].toFixed(1) + '" cy="' + qm[1].toFixed(1) + '" r="16" fill="none" stroke="#ffb454" stroke-width="3"/><text x="' + (qm[0] + 20).toFixed(1) + '" y="' + (qm[1] - 10).toFixed(1) + '" fill="#ffb454" font-size="12" font-weight="700">' + (FEM.mode === 'defl' ? d.maxD.toFixed(2) + ' mm' : d.maxVM.toFixed(1) + ' MPa') + '</text>';
+    return out;
+  }
+  (function () { var old = G.__aakLCDraw; G.__aakLCDraw = function (M) {
+    if (!BEAM || !card || card.style.display === 'none') return old(M);
+    var vp = document.getElementById('viewport'); if (!vp) return; var s = document.getElementById('aakLCsvg'), P = G.PRISM, B = BEAM, si = B.si, out = '';
+    if (!s) { s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.id = 'aakLCsvg'; vp.appendChild(s); }
+    var cen = [0, 0, 0]; cen[si.u] = B.sec.cu; cen[si.v] = B.sec.cv;
+    var pt = function (z, du, dv) { var p = cen.slice(); p[si.a] = B.lo + z; p[si.u] += du || 0; p[si.v] += dv || 0; var q = P.R.project(p, M); return q[3] > 0 ? q : null; };
+    var q0 = pt(0), q1 = pt(B.L); if (q0 && q1) out += '<line x1="' + q0[0].toFixed(1) + '" y1="' + q0[1].toFixed(1) + '" x2="' + q1[0].toFixed(1) + '" y2="' + q1[1].toFixed(1) + '" stroke="#7ecbff" stroke-width="2" stroke-dasharray="6 4"/>';
+    B.supPos.forEach(function (z) { var q = pt(z); if (q) out += '<path d="M' + (q[0] - 11).toFixed(1) + ' ' + (q[1] + 20).toFixed(1) + 'L' + q[0].toFixed(1) + ' ' + q[1].toFixed(1) + 'L' + (q[0] + 11).toFixed(1) + ' ' + (q[1] + 20).toFixed(1) + 'Z" fill="#5fd08a" fill-opacity=".85" stroke="#000" stroke-opacity=".4"/><text x="' + (q[0] + 14).toFixed(1) + '" y="' + (q[1] + 18).toFixed(1) + '" fill="#5fd08a" font-size="11" font-weight="700">' + z.toFixed(0) + '</text>'; });
+    B.loads.forEach(function (l, k) { var z = (k === 0 && B.worstAt != null) ? B.worstAt : l.z, q = pt(z); if (!q) return; var d = DIRS[l.dir], a = P.R.project([cen[0] + (si.a === 0 ? B.lo + z : 0) , 0, 0], M); var tip = cen.slice(); tip[si.a] = B.lo + z; var t2 = tip.slice(); for (var j = 0; j < 3; j++) t2[j] -= d[j] * 120; var q2 = P.R.project(t2, M); if (q2[3] > 0) out += '<line x1="' + q2[0].toFixed(1) + '" y1="' + q2[1].toFixed(1) + '" x2="' + q[0].toFixed(1) + '" y2="' + q[1].toFixed(1) + '" stroke="#ff6b6b" stroke-width="3"/><circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="5" fill="#ff6b6b"/><text x="' + (q2[0] + 8).toFixed(1) + '" y="' + (q2[1] - 4).toFixed(1) + '" fill="#ff9d9d" font-size="12" font-weight="700">' + l.F + ' N ' + l.dir + '</text>'; });
+    s.setAttribute('width', P.R.w); s.setAttribute('height', P.R.h); s.innerHTML = out; }; })();
+  G.AakarLoadCheck = { show: show, hide: hide, analyse: analyse, findings: findings, supports: supports, supportsDialog: supportsDialog, plan: plan, strength: strength, _fem: function () { return FEM; } };
+  (function reg() {
+    var P = G.PRISM; if (!P || !P.addGroup) return setTimeout(reg, 400); if (reg.done) return; reg.done = 1;
+    var IC = { stab: '<path d="M4 20h16"/><path d="M6 20l6-14 6 14"/><circle cx="12" cy="13" r="1.8"/>', sup: '<path d="M12 4v10"/><path d="M8 10l4 4 4-4"/><path d="M6 20h12M8 20l2-4M12 20l2-4M16 20l2-4"/>' };
+    var items = [
+      ['lchk', 'Stability check', show, 'Does the model stand? Which parts touch, what floats, whether the weight is over the supports, which parts are very slender and where joints are needed', IC.stab],
+      ['lstr', 'Strength map', function () { DATA = null; SUP = null; strength(); }, 'How strong is this part? Pick a material, where it is held and the load: Aakar shows a stress colour map, the weakest spot, how much it bends, the safety factor and the safe load', '<path d="M4 18V6"/><path d="M4 8h12l4 4-4 4H4"/><path d="M8 12h6" opacity=".5"/>'],
+      ['lsup', 'Support planner', function () { supportsDialog(); }, 'What supports and fasteners does this need? Give the material and load: Aakar works out the reaction at each support and where extra supports, brackets or screws are needed', IC.sup]
+    ];
+    ['analysis', 'model', 'part', 'partx', 'assembly'].forEach(function (tab) { try { P.addGroup(tab, 'Load check', items, tab === 'analysis' ? 'Structure' : 'Reference'); } catch (e) { /* ignore */ } });
+  })();
+})();
+</script>
 <script id="aakar-sketchbar-compact">
 /* Aakar 8.29.0 · COMPACT SKETCH TOOLBAR
  * The sketch toolbar used to need 3-4 rows. In compact mode (default):
@@ -53784,6 +54227,7 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
   var pool = [];
   G.__aakLblFlush = function (M) {
     if (G.__aakFHDraw) try { G.__aakFHDraw(M); } catch (e0) { /* help overlay must never break drawing */ }
+    if (G.__aakLCDraw) try { G.__aakLCDraw(M); } catch (e0b) { /* never break drawing */ }
     var layer = document.getElementById('aakLn'); if (!layer) return; var L = G.__aakLbl || [], n = 0, W = R.w, H = R.h;
     for (var i = 0; i < L.length && n < 160; i++) {
       var q = R.project(L[i].p, M); if (!(q[3] > 0) || q[0] < -20 || q[1] < -20 || q[0] > W + 20 || q[1] > H + 20) continue;
@@ -59970,6 +60414,7 @@ CAD.featExt.loftRail=function(f,st,h){const p=f.params,r=F.railEval(st,f,p),pts=
   var pool = [], seen = []; G.__aakHidMap = hid;
   G.__aakLblFlush = function (M) {
     if (G.__aakFHDraw) try { G.__aakFHDraw(M); } catch (e0) { /* help overlay must never break drawing */ }
+    if (G.__aakLCDraw) try { G.__aakLCDraw(M); } catch (e0b) { /* never break drawing */ }
     var layer = document.getElementById('aakLn'); if (!layer) return; var L = G.__aakLbl || [], n = 0, W = R.w, H = R.h; if (L.length) seen = L.slice();
     for (var i = 0; i < L.length && n < 160; i++) {
       if (L[i].k && hid[L[i].k]) continue;
@@ -61952,6 +62397,7 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
     }
     function qk() { var k = ready(); if (typeof k.section !== 'function') { var A = window.AakarKernel && window.AakarKernel.kernel; if (A && typeof A.section === 'function' && k === A) return A; throw new Error('Measurements need AakarKernel as the exact kernel'); } return k; }
     function handleOf(b) { return X.replay(recOf(b.solid)); }
+    window.__aakDist = function (a, b) { return qk().distance(handleOf(a), handleOf(b)); };
     var fmt = function (x) { return (Math.round(x * 1e4) / 1e4).toString(); };
     async function cmdSection() {
       var b = selBody(); if (!b) return; var bb = b.solid.bbox();
