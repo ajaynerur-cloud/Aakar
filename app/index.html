@@ -48664,6 +48664,7 @@ const SurfPath = (function () {
     if (it.kind === 'hinge') out.push({ keys: it.bodies, T: rotAbout(it.o, it.axis, v * D2R) });
     else if (it.kind === 'slide') out.push({ keys: it.bodies, T: shift(v3.scale(v3.norm(it.axis), v)) });
     else if (it.kind === 'screw') { var T0 = rotAbout(it.o, it.axis, v * D2R); out.push({ keys: it.bodies, T: cmp(shift(v3.scale(v3.norm(it.axis), (it.pitch || 5) * v / 360)), T0) }); }
+    else if (it.kind === 'multi') { var cum = { R: I3, t: [0, 0, 0] }; (it.axes || []).forEach(function (a) { var Ta = a.k === 'hinge' ? rotAbout(a.o, a.axis, (+a.val || 0) * D2R) : shift(v3.scale(v3.norm(a.axis), +a.val || 0)); cum = cmp(cum, Ta); out.push({ keys: a.bodies, T: cum }); }); }
     else if (it.kind === 'telescope') { (it.stages || []).forEach(function (s) { out.push({ keys: s.bodies, T: shift(v3.scale(v3.norm(it.axis), v * s.frac)) }); }); }
     else if (it.kind === 'crank') {
       n = v3.norm(it.axis); var th = v * D2R, Tc = rotAbout(it.o, n, th), A = v3.add(it.o, mv(rotM(n, th), v3.sub(it.A, it.o))), d = v3.norm(it.dir), l = v3.dist(it.B, it.A);
@@ -48738,6 +48739,7 @@ const SurfPath = (function () {
     { id: 'screw', name: 'Lead screw / thread', kind: 'screw', unit: '°', lo: 0, hi: 720, need: 'edge', ic: '<path d="M12 3v18M8 6l8 2M8 10l8 2M8 14l8 2"/>' },
     { id: 'crank', name: 'Crank and slider', kind: 'crank', unit: '°', lo: 0, hi: 360, need: 'link', ic: '<circle cx="6" cy="14" r="2.5"/><path d="M6 14l5-5M11 9l8 5"/><rect x="17" y="12" width="4" height="4"/>' },
     { id: 'four', name: 'Four-bar linkage', kind: 'fourbar', unit: '°', lo: 0, hi: 60, need: 'link4', ic: '<circle cx="5" cy="17" r="2"/><circle cx="19" cy="17" r="2"/><path d="M5 17l3-9 9 2 2 7"/>' },
+    { id: 'multi', name: 'Multi-direction (XY table, gantry, pan-tilt, arm)', kind: 'multi', unit: '', need: 'multi', ic: '<path d="M12 3v18M3 12h18M12 3l-2 2M12 3l2 2M21 12l-2-2M21 12l-2 2M12 21l-2-2M12 21l2-2M3 12l2-2M3 12l2 2"/>' },
     { id: 'hinge', name: 'Any hinge (free)', kind: 'hinge', unit: '°', lo: 0, hi: 90, need: 'edge', ic: '<circle cx="12" cy="12" r="3"/><path d="M12 12l7-4"/>' },
     { id: 'slide', name: 'Any slide (free)', kind: 'slide', unit: 'mm', need: 'dir', frac: 0.5, ic: '<path d="M4 12h16M16 8l4 4-4 4"/>' }
   ];
@@ -48752,7 +48754,29 @@ const SurfPath = (function () {
   function overlapCentre(a, b) { var A = boxOf(a), B = boxOf(b), lo = [0, 1, 2].map(function (i) { return Math.max(A.mn[i], B.mn[i]); }), hi = [0, 1, 2].map(function (i) { return Math.min(A.mx[i], B.mx[i]); }); return [0, 1, 2].map(function (i) { return hi[i] >= lo[i] ? (lo[i] + hi[i]) / 2 : (A.c[i] + B.c[i]) / 2; }); }
   function planeNormal(groups) { var cs = groups.map(function (g) { return boxOf(g).c; }), sp = [0, 1, 2].map(function (i) { var v = cs.map(function (c) { return c[i]; }); return Math.max.apply(null, v) - Math.min.apply(null, v); }), k = sp.indexOf(Math.min(sp[0], sp[1], sp[2])), n = [0, 0, 0]; n[k] = 1; return n; }
 
+  function choose(msg, opts) {
+    return new Promise(function (res) {
+      var bar = document.createElement('div'); bar.style.cssText = 'position:fixed;z-index:2147482500;left:50%;top:70px;transform:translateX(-50%);background:#0f1828;color:#e6edf8;border:1px solid #ffb454;border-radius:10px;padding:8px 12px;font:13px system-ui,sans-serif;display:flex;gap:6px;align-items:center;flex-wrap:wrap;max-width:92vw';
+      bar.innerHTML = '<span style="margin-right:4px">' + msg + '</span>' + opts.map(function (o, i) { return '<button data-o="' + i + '" style="background:#1d2c4a;color:#e6edf8;border:1px solid #3a5185;border-radius:6px;padding:4px 9px;cursor:pointer">' + o.t + '</button>'; }).join('') + '<button data-o="x" style="background:none;color:#9fb4d8;border:0;cursor:pointer">Cancel</button>';
+      document.body.appendChild(bar); bar.onclick = function (e) { var b = e.target.closest('button'); if (!b) return; bar.remove(); res(b.dataset.o === 'x' ? null : opts[+b.dataset.o].v); };
+    });
+  }
+  var MDIRS = [{ t: 'Slide X', v: ['slide', [1, 0, 0], 'X'] }, { t: 'Slide Y', v: ['slide', [0, 1, 0], 'Y'] }, { t: 'Slide Z', v: ['slide', [0, 0, 1], 'Z'] }, { t: 'Turn about X', v: ['hinge', [1, 0, 0], 'X'] }, { t: 'Turn about Y', v: ['hinge', [0, 1, 0], 'Y'] }, { t: 'Turn about Z', v: ['hinge', [0, 0, 1], 'Z'] }];
+  async function addMulti() {
+    var axes = [], all = [];
+    for (var j = 0; j < 6; j++) {
+      var g = await pickMany('Axis ' + (j + 1) + ': click the part(s) that move on this axis' + (j ? ' (they ride on the previous axis)' : ' (start with the one nearest the fixed frame)') + ', then Done.'); if (!g || !g.bodies.length) { if (!axes.length) return; break; }
+      var d = await choose('How does axis ' + (j + 1) + ' move?', MDIRS); if (!d) { if (!axes.length) return; break; }
+      var bx = boxOf(g.bodies), k = d[1].indexOf(1), ext = bx.e[k], isS = d[0] === 'slide', hi = isS ? Math.max(20, Math.round(ext * 0.5 / 5) * 5) : 45;
+      axes.push({ k: d[0], axis: d[1].slice(), o: bx.c.slice(), bodies: g.bodies, val: 0, lo: -hi, hi: hi, unit: isS ? 'mm' : '°', name: 'Axis ' + (j + 1) + ' · ' + (isS ? 'slide ' : 'turn ') + d[2] }); all = all.concat(g.bodies);
+      if (j < 5) { var more = await choose('Axis ' + (j + 1) + ' added.', [{ t: 'Add another direction', v: 1 }, { t: 'Finish', v: 0 }]); if (!more) break; }
+    }
+    if (!axes.length) return;
+    var it = { id: 'm' + (uid++) + '_' + Date.now() % 100000, name: 'Multi-direction (' + axes.length + ' axes)', kind: 'multi', axes: axes, bodies: all, val: 0, lo: 0, hi: 1, unit: '', on: true, preset: 'multi', mmode: 'together', way: [] };
+    var f = mfeat(true); f.params.items.push(it); P.pushUndo && P.pushUndo(); applyNow(); render(); status('Added ' + axes.length + ' axes. Drag any slider, or press Play.');
+  }
   async function addPreset(pr) {
+    if (pr.need === 'multi') return addMulti();
     var mover = await pickMany('Click the MOVING part (door, drawer, lid, platform …). Click more parts that move with it, then Done.'); if (!mover || !mover.bodies.length) return;
     var mb = boxOf(mover.bodies), it = { id: 'm' + (uid++) + '_' + Date.now() % 100000, name: pr.name, kind: pr.kind, bodies: mover.bodies, val: 0, on: true, unit: pr.unit, preset: pr.id }, fixedKeys = null, fb = null;
     if (pr.need === 'edge' || pr.need === 'dir') { var fx = await pickMany('Click the FIXED part it is attached to (cabinet, frame, wall). Done, or Cancel to skip.', true); if (fx) { var fk = fx.bodies.filter(function (k) { return mover.bodies.indexOf(k) < 0; }); if (fk.length) { fixedKeys = fk; fb = boxOf(fixedKeys); } else P.toast('That is the moving part itself, so no fixed part was set.', true); } }
@@ -48789,7 +48813,17 @@ const SurfPath = (function () {
   // ---------------- animation ----------------
   var run = { playing: false, t: 0, raf: 0, t0: 0, secs: 4, mode: 'pingpong', ease: true, stopHit: false };
   function ease(u) { return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2; }
-  function setT(t, quiet) { var f = mfeat(); if (!f) return; var e = run.ease ? ease(t) : t; f.params.items.forEach(function (it) { if (it.on !== false && !it.manual) it.val = (it.lo || 0) + ((it.hi || 0) - (it.lo || 0)) * e; }); applyNow(quiet); }
+  function setT(t, quiet) { var f = mfeat(); if (!f) return; var e = run.ease ? ease(t) : t; f.params.items.forEach(function (it) { if (it.on !== false && !it.manual) { if (it.kind === 'multi') multiSet(it, e); else it.val = (it.lo || 0) + ((it.hi || 0) - (it.lo || 0)) * e; } }); applyNow(quiet); }
+  // multi-direction motion: several axes in a chain; the way they move together is chosen per item
+  function multiSet(it, e) {
+    var A = it.axes || [], n = A.length, mode = it.mmode || 'together', W = it.way || [], sm = function (u) { return u * u * (3 - 2 * u); };
+    if (mode === 'way' && W.length >= 2) { var m = W.length - 1, x = Math.min(m, Math.max(0, e * m)), k = Math.min(m - 1, Math.floor(x)), u = sm(x - k); A.forEach(function (a, j) { var p0 = W[k][j], p1 = W[k + 1][j]; a.val = p0 + (p1 - p0) * u; }); return; }
+    A.forEach(function (a, j) {
+      if (mode === 'seq') a.val = a.lo + (a.hi - a.lo) * Math.min(1, Math.max(0, e * n - j));
+      else if (mode === 'orbit') a.val = (a.lo + a.hi) / 2 + (a.hi - a.lo) / 2 * Math.sin(2 * Math.PI * e + j * Math.PI / 2);
+      else a.val = a.lo + (a.hi - a.lo) * e;
+    });
+  }
   function hitNow() {
     var f = mfeat(); if (!f || !G.__aakDist) return null; var its = f.params.items.filter(function (i) { return i.on !== false && i.fixedKeys; }), B = bodiesAll();
     for (var q = 0; q < its.length; q++) { var it = its[q]; for (var a = 0; a < it.bodies.length; a++) for (var b = 0; b < it.fixedKeys.length; b++) { var A = B.find(function (x) { return x.key === it.bodies[a]; }), C = B.find(function (x) { return x.key === it.fixedKeys[b]; }); if (!A || !C) continue; try { var r = G.__aakDist(A, C); if (r.overlap && !it._ov0) return it.name; } catch (e) { /* ignore */ } } }
@@ -48804,10 +48838,10 @@ const SurfPath = (function () {
     if (run.mode === 'once' && u >= 1) { run.playing = false; render(); status('Motion finished.'); return; }
     run.raf = requestAnimationFrame(frame);
   }
-  function syncVals() { if (!panel) return; items().forEach(function (it, i) { var r = panel.querySelector('[data-val="' + i + '"]'), l = panel.querySelector('[data-vl="' + i + '"]'); if (r) r.value = it.val; if (l) l.textContent = (+it.val || 0).toFixed(0) + it.unit; }); }
+  function syncVals() { if (!panel) return; items().forEach(function (it, i) { if (it.kind === 'multi') { (it.axes || []).forEach(function (a, j) { var r2 = panel.querySelector('[data-axv="' + i + ':' + j + '"]'), l2 = panel.querySelector('[data-axl="' + i + ':' + j + '"]'); if (r2) r2.value = a.val; if (l2) l2.textContent = (+a.val || 0).toFixed(0) + a.unit; }); return; } var r = panel.querySelector('[data-val="' + i + '"]'), l = panel.querySelector('[data-vl="' + i + '"]'); if (r) r.value = it.val; if (l) l.textContent = (+it.val || 0).toFixed(0) + it.unit; }); }
   function play() { if (!items().length) return P.toast('Add a motion first (pick a preset)', true); var f = mfeat(); f.params.items.forEach(function (it) { it._ov0 = false; }); if (run.stopHit) { setT(0, true); f.params.items.forEach(function (it) { it._ov0 = false; if (it.fixedKeys) { var B = bodiesAll(); try { var A = B.find(function (x) { return x.key === it.bodies[0]; }), C = B.find(function (x) { return x.key === it.fixedKeys[0]; }); it._ov0 = !!G.__aakDist(A, C).overlap; } catch (e) { /* ignore */ } } }); } if (run.t >= 1 && run.mode === 'once') run.t = 0; run.playing = true; run.t0 = performance.now() - run.t * run.secs * 1000; cancelAnimationFrame(run.raf); run.raf = requestAnimationFrame(frame); render(); }
   function pause() { run.playing = false; cancelAnimationFrame(run.raf); free.on = false; if (free.raf) cancelAnimationFrame(free.raf); render(); }
-  function reset() { pause(); run.t = 0; var f = mfeat(); if (f) f.params.items.forEach(function (it) { it.val = it.lo || 0; }); applyNow(); render(); }
+  function reset() { pause(); run.t = 0; var f = mfeat(); if (f) f.params.items.forEach(function (it) { if (it.kind === 'multi') { (it.axes || []).forEach(function (a) { a.val = Math.min(a.hi, Math.max(a.lo, 0)); }); } else it.val = it.lo || 0; }); applyNow(); render(); }
   // ---------------- loads at every pose ----------------
   var RHO = { steel: 7850, alu: 2700, wood: 600, plastic: 1200 };
   function loadsCheck(it, o) {
@@ -48833,9 +48867,17 @@ const SurfPath = (function () {
     var Wd = 330, H = 86, mx = Math.max.apply(null, rows.map(function (r) { return r[key]; }).concat([1e-9])), pts = rows.map(function (r, i) { return (14 + (Wd - 20) * i / (rows.length - 1)).toFixed(1) + ',' + (H - 14 - (H - 24) * r[key] / mx).toFixed(1); }).join(' ');
     return '<svg viewBox="0 0 ' + Wd + ' ' + H + '" width="100%" style="background:#0b1322;border:1px solid #22335a;border-radius:6px;margin-top:4px"><polyline fill="none" stroke="' + col + '" stroke-width="2" points="' + pts + '"/><text x="4" y="12" fill="#9fb4d8" font-size="10">' + label + ' · max ' + mx.toFixed(mx < 10 ? 2 : 0) + '</text><text x="14" y="' + (H - 2) + '" fill="#9fb4d8" font-size="10">' + rows[0].v.toFixed(0) + unit + '</text><text x="' + (Wd - 52) + '" y="' + (H - 2) + '" fill="#9fb4d8" font-size="10">' + rows[rows.length - 1].v.toFixed(0) + unit + '</text></svg>';
   }
+  function esc2(t) { return String(t).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); }
   var LOADOPT = { mat: 'steel', extra: 0, span: 0, cap: 2000, sf: 2, dyn: false };
   function showLoads(idx) {
-    var it = items()[idx], o = LOADOPT, res = loadsCheck(it, o), el = document.getElementById('aakMOload'); if (!el) return;
+    var it = items()[idx], o = LOADOPT, el = document.getElementById('aakMOload'); if (!el) return;
+    if (it.kind === 'multi') {
+      var html0 = '<div class="aakmw"><small>Each axis is checked with the parts it carries (including the axes after it), the other axes at their start. Weight and fasteners as set below.</small></div>';
+      it.axes.forEach(function (a, j) { var down = [], jj; for (jj = j; jj < it.axes.length; jj++) down = down.concat(it.axes[jj].bodies); var ps = { kind: a.k, axis: a.axis, o: a.o, bodies: down, lo: a.lo, hi: a.hi, val: a.val, unit: a.unit }, r = loadsCheck(ps, o); if (!r) return;
+        var nf = Math.max(1, Math.ceil(r.worst.F / (o.cap / o.sf))); html0 += '<div class="aakmw ' + (r.tip != null ? 'bad' : nf > 3 ? 'warn' : 'ok') + '"><b>' + esc2(a.name) + ': carries ' + (r.W / 9.81).toFixed(1) + ' kg, worst joint load ' + Math.round(r.worst.F) + ' N at ' + r.worst.v.toFixed(0) + a.unit + '</b><small>About ' + nf + ' fastener' + (nf > 1 ? 's' : '') + ' of ' + o.cap + ' N' + (r.tip != null ? '. It tips once pulled out ' + r.tip.toFixed(0) + ' mm.' : '.') + '</small></div>'; });
+      el.innerHTML = html0; return;
+    }
+    var res = loadsCheck(it, o);
     if (!res) { el.innerHTML = '<div class="aakmw">Joint loads are worked out for hinges and slides (doors, lids, drawers, platforms). For linkages, test each link with Strength test.</div>'; return; }
     var nf = Math.max(1, Math.ceil(res.worst.F / (o.cap / o.sf))), hinge = it.kind === 'hinge';
     var html = '<div class="aakmw ok"><b>Moving weight ' + res.W.toFixed(0) + ' N</b> (' + (res.W / 9.81).toFixed(1) + ' kg, ' + o.mat + (o.extra ? ' + ' + o.extra + ' N extra' : '') + ')</div>' +
@@ -49011,6 +49053,18 @@ const SurfPath = (function () {
     if (!panel) return; var its = items(), esc = function (t) { return String(t).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); };
     var h = '<h4><span>Motion</span><span class="x" data-x>✕</span></h4><small id="aakMOstat">Pick what you want to animate, then click the parts.</small><details' + (its.length ? '' : ' open') + '><summary style="cursor:pointer;margin:6px 0">Add a motion</summary><div class="g">' + PRE.map(function (p) { return '<button class="p" data-pre="' + p.id + '" title="' + esc(p.name) + '"><svg viewBox="0 0 24 24">' + p.ic + '</svg><span>' + esc(p.name) + '</span></button>'; }).join('') + '</div></details>';
     its.forEach(function (it, i) {
+      if (it.kind === 'multi') {
+        h += '<div class="it"><div class="r"><b style="flex:1">' + esc(it.name) + '</b><label><input type="checkbox" data-on="' + i + '"' + (it.on !== false ? ' checked' : '') + '> on</label><button class="b" data-del="' + i + '">Remove</button></div>';
+        it.axes.forEach(function (a, j) {
+          h += '<div class="r"><span style="width:96px">' + esc(a.name) + '</span><input type="range" min="' + a.lo + '" max="' + a.hi + '" step="any" value="' + (a.val || 0) + '" data-axv="' + i + ':' + j + '" style="flex:1"><span data-axl="' + i + ':' + j + '">' + (+a.val || 0).toFixed(0) + a.unit + '</span></div>' +
+            '<div class="r"><span>from</span><input type="number" style="width:56px" data-axlo="' + i + ':' + j + '" value="' + (+a.lo).toFixed(0) + '"><span>to</span><input type="number" style="width:56px" data-axhi="' + i + ':' + j + '" value="' + (+a.hi).toFixed(0) + '"><span>' + a.unit + '</span><button class="b" data-axflip="' + i + ':' + j + '">Flip</button></div>';
+        });
+        h += '<div class="r"><span>Play as</span><select data-mmode="' + i + '">' + [['together', 'All axes together'], ['seq', 'One axis after another'], ['orbit', 'Circle / ellipse (axes 90° apart)'], ['way', 'My waypoints (' + (it.way || []).length + ')']].map(function (o) { return '<option value="' + o[0] + '"' + ((it.mmode || 'together') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+          '<div class="r"><button class="b" data-wadd="' + i + '">Add waypoint (this pose)</button><button class="b" data-wclr="' + i + '">Clear waypoints</button></div>' +
+          '<details><summary style="cursor:pointer">Fine-tune turn pivots (mm)</summary>' + it.axes.map(function (a, j) { return a.k !== 'hinge' ? '' : '<div class="r"><span style="width:70px">' + esc(a.name) + '</span>' + [0, 1, 2].map(function (m) { return '<input type="number" step="any" data-axo="' + i + ':' + j + ':' + m + '" value="' + (+a.o[m]).toFixed(1) + '" style="width:62px">'; }).join('') + '</div>'; }).join('') + '</details>' +
+          '<div class="r"><button class="b" data-loads="' + i + '">Check joint loads</button></div></div>';
+        return;
+      }
       h += '<div class="it"><div class="r"><b style="flex:1">' + esc(it.name) + '</b><label><input type="checkbox" data-on="' + i + '"' + (it.on !== false ? ' checked' : '') + '> on</label><button class="b" data-del="' + i + '">Remove</button></div>' +
         '<div class="r"><span>From</span><input type="number" data-lo="' + i + '" value="' + (+it.lo).toFixed(0) + '"><span>to</span><input type="number" data-hi="' + i + '" value="' + (+it.hi).toFixed(0) + '"><span>' + it.unit + '</span>' + (it.kind === 'hinge' || it.kind === 'slide' ? '<button class="b" data-flip="' + i + '">Flip direction</button>' : '') + (it.kind === 'screw' ? '<span>pitch</span><input type="number" data-pitch="' + i + '" value="' + (it.pitch || 5) + '"><span>mm</span>' : '') + '</div>' +
         '<div class="r"><span>Now</span><input type="range" min="' + it.lo + '" max="' + it.hi + '" step="any" value="' + (it.val || 0) + '" data-val="' + i + '" style="flex:1"><span data-vl="' + i + '">' + (+it.val || 0).toFixed(0) + it.unit + '</span></div>' +
@@ -49031,6 +49085,14 @@ const SurfPath = (function () {
     q('[data-on]').forEach(function (c) { c.onchange = function () { its[+c.dataset.on].on = c.checked; applyNow(); }; });
     q('[data-del]').forEach(function (b) { b.onclick = function () { pause(); reset(); its.splice(+b.dataset.del, 1); if (!its.length) { var f = mfeat(); if (f) P.deleteFeature ? P.deleteFeature(f) : 0; } applyNow(); render(); }; });
     q('[data-lo]').forEach(function (c) { c.onchange = function () { its[+c.dataset.lo].lo = +c.value; render(); }; }); q('[data-hi]').forEach(function (c) { c.onchange = function () { its[+c.dataset.hi].hi = +c.value; render(); }; });
+    var AX = function (c, key) { var z = c.dataset[key].split(':'); return { it: its[+z[0]], a: its[+z[0]].axes[+z[1]], m: +z[2] }; };
+    q('[data-axv]').forEach(function (c) { c.oninput = function () { var r = AX(c, 'axv'); pause(); r.it.manual = true; r.a.val = +c.value; var l = panel.querySelector('[data-axl="' + c.dataset.axv + '"]'); if (l) l.textContent = r.a.val.toFixed(0) + r.a.unit; applyNow(true); P.redraw && P.redraw(); }; c.onchange = function () { AX(c, 'axv').it.manual = false; }; });
+    q('[data-axlo]').forEach(function (c) { c.onchange = function () { AX(c, 'axlo').a.lo = +c.value; render(); }; }); q('[data-axhi]').forEach(function (c) { c.onchange = function () { AX(c, 'axhi').a.hi = +c.value; render(); }; });
+    q('[data-axflip]').forEach(function (b) { b.onclick = function () { var r = AX(b, 'axflip'); r.a.axis = v3.scale(r.a.axis, -1); applyNow(); }; });
+    q('[data-axo]').forEach(function (c) { c.onchange = function () { var r = AX(c, 'axo'); r.a.o[r.m] = +c.value; applyNow(); }; });
+    q('[data-mmode]').forEach(function (c) { c.onchange = function () { its[+c.dataset.mmode].mmode = c.value; render(); }; });
+    q('[data-wadd]').forEach(function (b) { b.onclick = function () { var it = its[+b.dataset.wadd]; it.way = (it.way || []).concat([it.axes.map(function (a) { return +a.val || 0; })]); it.mmode = 'way'; render(); status('Waypoint ' + it.way.length + ' saved. Move the sliders to the next position and add another.'); }; });
+    q('[data-wclr]').forEach(function (b) { b.onclick = function () { var it = its[+b.dataset.wclr]; it.way = []; if (it.mmode === 'way') it.mmode = 'together'; render(); }; });
     q('[data-pitch]').forEach(function (c) { c.onchange = function () { its[+c.dataset.pitch].pitch = +c.value; applyNow(); }; });
     q('[data-pin]').forEach(function (c) { c.onchange = function () { var z = c.dataset.pin.split(':'); its[+z[0]][z[1]][+z[2]] = +c.value; if (z[1] === 'o' || z[1] === 'A' || z[1] === 'B') its[+z[0]].dir = its[+z[0]].dir && its[+z[0]].kind === 'crank' ? v3.norm(v3.sub(its[+z[0]].B, its[+z[0]].o)) : its[+z[0]].dir; applyNow(); }; });
     q('[data-flip]').forEach(function (b) { b.onclick = function () { var it = its[+b.dataset.flip]; it.axis = v3.scale(it.axis, -1); applyNow(); }; });
@@ -49044,7 +49106,7 @@ const SurfPath = (function () {
     q('[data-loads]').forEach(function (b) { b.onclick = function () { showLoads(+b.dataset.loads); }; });
     var a = function (n) { return panel.querySelector('[data-a="' + n + '"]'); };
     if (a('play')) { a('play').onclick = function () { run.playing ? pause() : play(); }; a('reset').onclick = reset;
-      a('keep').onclick = function () { pause(); its.forEach(function (it) { it.lo = it.val; }); P.toast('Pose kept. It is now the start of the motion.'); render(); };
+      a('keep').onclick = function () { pause(); its.forEach(function (it) { if (it.kind === 'multi') it.axes.forEach(function (a) { a.lo = a.val; }); else it.lo = it.val; }); P.toast('Pose kept. It is now the start of the motion.'); render(); };
       a('rec').onclick = function () { var X = CAD.ik && CAD.ik.x813; if (!X || !X.recordVideo) return P.toast('Video recording is not available here', true); var prev = run.mode; run.mode = 'once'; run.t = 0; X.recordVideo(function () { return new Promise(function (res) { play(); var iv = setInterval(function () { if (!run.playing) { clearInterval(iv); run.mode = prev; res(); } }, 100); }); }, 'aakar-motion'); }; }
     var s = panel.querySelector('[data-secs]'); if (s) s.onchange = function () { run.secs = Math.max(0.3, +s.value || 4); };
     var m = panel.querySelector('[data-mode]'); if (m) m.onchange = function () { run.mode = m.value; };
@@ -49053,7 +49115,7 @@ const SurfPath = (function () {
     var t = panel.querySelector('#aakMOt'); if (t) t.oninput = function () { pause(); run.t = +t.value; setT(run.t, true); syncVals(); P.redraw && P.redraw(); };
     [['mat', 'mat', String], ['extra', 'extra', Number], ['span', 'span', Number], ['cap', 'cap', Number]].forEach(function (z) { var el = panel.querySelector('[data-' + z[0] + ']'); if (el) el.onchange = function () { LOADOPT[z[1]] = z[2](el.value) || (z[2] === Number ? 0 : el.value); }; });
   }
-  G.AakarMotion = { open: open, items: items, solve: solve, play: play, pause: pause, reset: reset, setT: setT, loads: function (i, o) { Object.assign(LOADOPT, o || {}); P = P || G.PRISM; st = P.st; return loadsCheck(items()[i], LOADOPT); }, _add: function (it) { P = P || G.PRISM; st = P.st; var f = mfeat(true); f.params.items.push(it); applyNow(); return it; }, _run: run, _effort: function (i) { P = P || G.PRISM; st = P.st; return effort(items()[i]); }, _letgo: function (i) { P = P || G.PRISM; st = P.st; return letGo(items()[i]); }, _link: function (i) { P = P || G.PRISM; st = P.st; return linkLoads(items()[i]); }, _showLink: showLinkLoads, _showEffort: showEffort, _showLetGo: showLetGo, _addPreset: function (id) { return addPreset(PRE.find(function (p) { return p.id === id; })); }, _pick: pickMany };
+  G.AakarMotion = { open: open, items: items, solve: solve, play: play, pause: pause, reset: reset, setT: setT, loads: function (i, o) { Object.assign(LOADOPT, o || {}); P = P || G.PRISM; st = P.st; return loadsCheck(items()[i], LOADOPT); }, _add: function (it) { P = P || G.PRISM; st = P.st; var f = mfeat(true); f.params.items.push(it); applyNow(); return it; }, _run: run, _effort: function (i) { P = P || G.PRISM; st = P.st; return effort(items()[i]); }, _letgo: function (i) { P = P || G.PRISM; st = P.st; return letGo(items()[i]); }, _link: function (i) { P = P || G.PRISM; st = P.st; return linkLoads(items()[i]); }, _apply: function () { P = P || G.PRISM; st = P.st; applyNow(); }, _showLink: showLinkLoads, _showEffort: showEffort, _showLetGo: showLetGo, _addPreset: function (id) { return addPreset(PRE.find(function (p) { return p.id === id; })); }, _pick: pickMany };
   (function reg() {
     var PP = G.PRISM; if (!PP || !PP.addGroup) return setTimeout(reg, 400); if (reg.done) return; reg.done = 1;
     var items0 = [['motion', 'Motion', open, 'Make a part move: door on a hinge, drawer, lid, sliding door, lift, telescoping arm, screw, crank-slider, four-bar. Play it, record a video, and see the load on the hinges or guides at every position', '<path d="M5 18V6"/><path d="M5 18l12-5"/><path d="M5 18l9-10" opacity=".5"/><path d="M17 13l3-1M14 8l2-2" />']];

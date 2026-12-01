@@ -72,3 +72,8 @@ Not done / honest limits (need things this environment does not have)
 - Tests: e2e now 28 checks (hold torque vs m*g*arm, friction hold, linkage torque cross-check).
 
 Known limits: motion is 1-DOF per item; linkage forces are planar (out-of-plane gravity is carried by the frame); no slider friction in the Newton-Euler pin loads (friction only in the effort calculation); no coupling between separate motion items; beam strength test is a screening method (no local dents/buckling/contact pressure).
+
+## FINAL8
+- **Multi-direction motion** (Motion panel → "Multi-direction"): chain up to 6 axes, each a slide (X/Y/Z) or a turn about X/Y/Z. Each axis carries the parts after it, so XY tables, gantries, pan-tilt heads and simple arms work. Pick the parts axis by axis, choose the direction; ranges can go both ways (default centred). Play as: all together, one after another, circle/ellipse, or your own waypoints (Add waypoint at the current pose). Joint loads are checked per axis. Turn pivots can be fine-tuned.
+- Limits: no collision test between axes; physics (inertia/friction/spring) and linkage forces still apply to single-axis motions only.
+- e2e: 29 checks.

@@ -99,5 +99,15 @@ const fresh = async () => { const r = await boot(chromium, FILE); await r.p.setV
       const ef = M._effort(1), lk = M._link(1); return { hold: Math.abs(e.peak.F), exp, stuckMoved: stuck.moved, ef: Math.abs(ef.peak.F), tau: lk.peak && lk.peak.tau, err: lk.err }; });
     T('physics: hold torque within 5% of m*g*arm; heavy friction keeps lid put', Math.abs(r.hold - r.exp) / r.exp < 0.05 && !r.stuckMoved, JSON.stringify(r));
     T('linkage: pin loads computed and crank torque within 6% of the Lagrangian effort', !r.err && r.tau > 0 && Math.abs(r.tau - r.ef) / Math.max(r.ef, 1e-6) < 0.06, JSON.stringify(r)); await b.close(); }
+  // 13. multi-direction motion: chained axes (XY table + turntable) carry each other; waypoints and one-after-another playback
+  { const { b, p, errs } = await fresh(); await p.waitForTimeout(500);
+    const r = await p.evaluate(() => { const P = PRISM, M = AakarMotion, add = (n, w, d, h, x, y, z) => P.commitFeature({ type: 'primitive', name: n, params: { kind: 'box', w, d, h, pos: [x, y, z] } });
+      add('YCar', 260, 60, 15, 0, 0, 20); add('XCar', 60, 260, 15, 0, 0, 35); add('Plate', 90, 90, 10, 0, 0, 50); const k = (n) => P.st.bodies.find((x) => x.name === n).key, cen = (n) => { const x = P.st.bodies.find((q) => q.name === n).solid.bbox(); return [0, 1, 2].map((i) => (x.min[i] + x.max[i]) / 2); };
+      const ax = (kk, axis, bodies, o) => ({ k: kk, axis, o: o || [0, 0, 0], bodies, val: 0, lo: -60, hi: 60, unit: kk === 'slide' ? 'mm' : '°', name: 'a' });
+      const it = { id: 'mm', name: 'Multi', kind: 'multi', on: true, val: 0, lo: 0, hi: 1, unit: '', mmode: 'together', way: [], axes: [ax('slide', [0, 1, 0], [k('YCar')]), ax('slide', [1, 0, 0], [k('XCar')]), ax('hinge', [0, 0, 1], [k('Plate')], [0, 0, 57])], bodies: [k('YCar'), k('XCar'), k('Plate')] };
+      M._add(it); it.axes[0].val = 30; it.axes[1].val = 20; it.axes[2].val = 0; M._apply(); const c1 = cen('XCar'), c2 = cen('Plate');
+      it.mmode = 'way'; it.way = [[0, 0, 0], [40, 0, 0], [40, 40, 0]]; M._run.ease = false; M.setT(0.5, false); const w = cen('Plate'); it.mmode = 'seq'; M.setT(1 / 3, true); const sq = [it.axes[0].val, it.axes[1].val];
+      return { c1, c2, w, sq }; });
+    T('multi-direction: X carriage rides on Y; plate carries both; waypoints and sequence play right', Math.abs(r.c1[0] - 20) < 1e-6 && Math.abs(r.c1[1] - 30) < 1e-6 && Math.abs(r.c2[0] - 20) < 1e-6 && Math.abs(r.c2[1] - 30) < 1e-6 && Math.abs(r.w[1] - 40) < 1e-6 && Math.abs(r.w[0]) < 1e-6 && r.sq[0] === 60 && r.sq[1] === -60, JSON.stringify(r)); await b.close(); }
   console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('FAIL harness', e.stack); process.exit(1); });
