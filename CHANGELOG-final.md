@@ -1,0 +1,44 @@
+# Aakar · final build (delta32 - delta37 in one)
+New in this build
+- Ring between nested shapes: click it in 3D, Pull / Extrude it directly (exact), inner shape selectable on its own; Extrude on nested shapes opens the normal dialog.
+- Version 1.0.0, shown only in Preferences > General > About.
+- Unit converter only on request (Alt+U / Convert button), movable; the automatic pop-up is an opt-in preference.
+- 3D name chips no longer flicker on mouse move; click-through.
+- Selection made easier: a tag by the cursor says what a click picks; Face/Edge/Vertex/Body buttons are one-shot (back to Auto after one pick; Shift or Multi-select keeps them); Tab cycles Face > Body > Edge > Vertex; right-click a face > Select > face / whole body / all edges of the face.
+- AakarKernel + OpenCascade co-engine: failed booleans are remembered and go straight to OpenCascade, "Booleans run in" choice, per-engine timing, auto-start when app/occt/ is present.
+- Simple light skin: highlighted view buttons fixed.
+- Repository now has tests/e2e/app.e2e.js (17 browser checks) and .github/workflows/ci.yml (kernel suites + e2e on every push).
+Verified here: kernel suites 21/21 pass; e2e 17/17; app regression scripts 14/14.
+Not done / honest limits (need things this environment does not have)
+- Real OpenCascade (occt-wasm) is not bundled or tested here: run `npm i --no-save occt-wasm && node kernel/test/11_hybrid.js` locally.
+- Exact curved variable fillet, exact setback/corner patches and Parasolid-grade booleans still need OpenCascade or a new face type; the shipped curved variable fillet is the approximate (SDF) one.
+- Windows build and real-phone testing not done; small phone tap targets unchanged.
+- The kernel keeps its own internal version number (1.5.0); it is not shown in the app.
+
+## Update (thread + helix)
+- Modelled thread, "Full length of the face": the groove was only cut over the middle of a long shaft (a 60 mm shaft got 24 mm of thread, plain ends) because the cutting blocks were too thin. It now runs from one end to the other (tested: 0 to 60 mm). "The value below" with "Starts at the bottom end" starts exactly at the end face (tested 0 to 20 mm).
+- Helix dialog: the guide helix is now redrawn live while you type pitch, radius, turns and the other numbers (it only changed after OK before).
+- tests/e2e now has 19 checks.
+
+## Update (dialogs for beginners)
+- Feature dialogs (Helix, Coil, Thread, Thread from sketch, Extrude ... every dialog that uses the standard form) are now a narrow panel at the right: labels above the boxes, the model is no longer covered or dimmed, and OK / Cancel stay visible at the bottom.
+- Every common term has a one-line plain-language hint under its name (axis, pitch, turns, radius, handedness, start angle, tolerance, operation ...).
+- Helix / Coil / Thread dialogs show a small labelled picture: Axis, Radius, Pitch, Length = pitch x turns, Start.
+- Helical-sweep live preview is coarser while the dialog is open (OK builds full detail).
+- tests/e2e: 22 checks.
+
+## FINAL4
+- Field help window: click or hover any tool input -> separate window with a picture and a plain sentence; the matching size is marked on the part. Moves to the corner that covers the model least; draggable.
+- Beginner explanation for 1030 of 1046 tool inputs (curated hints plus a smart fallback built from the label and unit).
+- Toolbar tooltips: every button gets a card (curated text, else built from its own title).
+- Error messages get a "Try: ..." line; raw script errors in the preview become a plain sentence.
+- Advanced tools (Helical sweep etc.) now prefer the selected sketch.
+- Dialogs become a bottom sheet on narrow screens.
+- Audit: all dialogs that open update their preview while typing. Before/after: use the existing suppress button (no duplicate tool added).
+- Limits: exact curved variable fillet and Parasolid-grade booleans still need real OpenCascade WASM; tested on Linux browser only.
+- Field help: tool-family drawings (helix/thread/coil, loft, sweep, gear, pattern, mirror, mould, sheet metal, fillet, shell, revolve, extrude, hole); exact marks on the part (axis line through the chosen point, marker at typed X/Y/Z, bar of the typed length/pitch/radius/diameter, outline of the chosen body or sketch); help window kept inside the 3D view area.
+- Primitive dialog confirmed live-rendering; selection-bound tools (Direct edit, Surface edit, BIM beam, multi) use their on-model ghost preview.
+- 65 more toolbar buttons have written tooltip cards (name, what it does, first steps); the last 8 input hints added (all inputs now explained).
+- More tool drawings: boolean, draft, move/rotate, surface blend/patch, BIM, mate/joint, lattice/SubD/mesh, scale, plus a before->after tile for any other tool.
+- Picked faces/edges: the app's own outline is shown (no rough box).
+- Checked: Direct edit renders live; Beam/Multi/Multi2 give plain guidance until their items are picked; Surface edit needs a surface in the model. Thread/other tools start from the selected sketch, else the last one drawn.
