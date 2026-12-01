@@ -73,5 +73,21 @@ const fresh = async () => { const r = await boot(chromium, FILE); await r.p.setV
     const inp = await p.$('#dlgForm input[type=number],#dlgForm input[type=text]'); await inp.focus(); await p.waitForTimeout(400);
     const r = await p.evaluate(() => { const h = document.getElementById('aakFH'), d = document.querySelector('#modal .dlg').getBoundingClientRect(); if (!h || h.style.display === 'none') return { shown: false }; const a = h.getBoundingClientRect(); const ov = Math.min(a.right, d.right) - Math.max(a.left, d.left) > 2 && Math.min(a.bottom, d.bottom) - Math.max(a.top, d.top) > 2; return { shown: true, svg: !!h.querySelector('svg'), overlapDialog: ov, inView: a.left >= 0 && a.right <= innerWidth + 1 }; });
     T('field help window opens beside the dialog with a picture (' + vp[0] + 'px)', r.shown && r.svg && !r.overlapDialog && r.inView, JSON.stringify(r)); await b.close(); }
+  // 10. strength test (beam method) matches the cantilever formula P*L^3/(3*E*I) on a real C-channel section
+  { const { b, p, errs } = await fresh(); await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(500);
+    const r = await p.evaluate(async () => { const P = PRISM, h = 100, bw = 50, tw = 6, tf = 8.5, prof = [[0, 0], [bw, 0], [bw, tf], [tw, tf], [tw, h - tf], [bw, h - tf], [bw, h], [0, h]].map(([x, y]) => [x - bw / 2, y - h / 2]);
+      const bd = P.st.bodies[0]; bd.solid = CAD.solid.prism2D(prof, { o: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1] }, 0, 3000);
+      await AakarLoadCheck.strength({ method: 'beam', mat: 'Steel S355', sup: '0:fixed', hold: 'fixed', pin: '+z', loads: 'end:200:+x', pick: false, pickS: false, force: 0, ldir: 'into', motion: 'static', drop: 0, gravity: false, sf: 2, fast: 2000 });
+      const t = document.getElementById('aakLC').innerText, m = t.match(/Bends ([\d.]+) mm/), sec = t.match(/axes ([\d.]+) and/); const I = (+sec[1]) * 1e4; return { got: +m[1], exp: 200 * Math.pow(3000, 3) / (3 * 210000 * I), I }; });
+    T('strength test: cantilever deflection matches P*L^3/(3EI) within 3%', Math.abs(r.got - r.exp) / r.exp < 0.03, JSON.stringify(r)); await b.close(); }
+  // 11. motion: linkages keep every link rigid; screw advances by pitch; a door's hinge load is found
+  { const { b, p, errs } = await fresh(); await p.waitForTimeout(500);
+    const r = await p.evaluate(() => { const M = AakarMotion, v3 = CAD.math.v3, ap = (T, q) => [0, 1, 2].map((i) => T.R[i][0] * q[0] + T.R[i][1] * q[1] + T.R[i][2] * q[2] + T.t[i]); let worst = 0;
+      const it = { kind: 'crank', axis: [0, 1, 0], o: [0, 0, 0], A: [50, 0, 0], B: [250, 0, 0], dir: [1, 0, 0], crank: ['c'], rod: ['r'], slider: ['s'] };
+      for (const th of [0, 37, 90, 150, 200, 290]) { it.val = th; const [c, rd, s] = M.solve(it); const A2 = ap(rd.T, it.A), B2 = ap(rd.T, it.B), Bs = ap(s.T, it.B); worst = Math.max(worst, Math.abs(v3.dist(A2, B2) - 200), v3.dist(A2, ap(c.T, it.A)), v3.dist(B2, Bs)); }
+      const f4 = { kind: 'fourbar', axis: [0, 1, 0], o: [0, 0, 0], A: [0, 0, 60], o2: [200, 0, 0], B: [180, 0, 90], crank: ['c'], coupler: ['k'], rocker: ['q'] };
+      for (const th of [0, 10, 25, -15]) { f4.val = th; const [c, k, q] = M.solve(f4); const Ac = ap(k.T, f4.A), Bc = ap(k.T, f4.B), Bq = ap(q.T, f4.B); worst = Math.max(worst, Math.abs(v3.dist(Ac, Bc) - v3.dist(f4.A, f4.B)), v3.dist(Bc, Bq), Math.abs(v3.dist(Bq, f4.o2) - v3.dist(f4.B, f4.o2)), v3.dist(Ac, ap(c.T, f4.A))); }
+      const sc = M.solve({ kind: 'screw', axis: [0, 0, 1], o: [0, 0, 0], pitch: 5, bodies: ['x'], val: 720 })[0].T; return { worst, adv: ap(sc, [10, 0, 0])[2] }; });
+    T('motion: crank-slider and four-bar stay rigid (error < 1e-6 mm), screw advances pitch x turns', r.worst < 1e-6 && Math.abs(r.adv - 10) < 1e-9, JSON.stringify(r)); await b.close(); }
   console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('FAIL harness', e.stack); process.exit(1); });

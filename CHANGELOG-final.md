@@ -51,3 +51,15 @@ Not done / honest limits (need things this environment does not have)
 - Build check, Support planner, Strength map in the new "Load check" toolbar group.
 - Kernel fix: faces with zero-width spikes no longer triangulate wrongly (wrong volume / mass / centre of gravity on notched parts such as stair stringers).
 - Known limits: beam method is screening only (no local dents under rollers, no thin-wall buckling); Stair Studio tread-level convention fix not done yet.
+
+## FINAL6
+- NEW "Motion" toolbar group (next to Load check): one feature (`aakMotion`) animates any part and saves/undoes with the file.
+  - Presets: door on hinge, lid/flap, drawer, sliding door, lift/platform on rail, telescoping arm, lead screw, crank-and-slider, four-bar linkage, free hinge, free slide.
+  - Click the moving part, click the fixed part, click the hinge edge: Aakar finds the pivot, the swing direction (away from the fixed part) and the slide direction/travel. Pivot points of linkages are found from where the parts meet and can be fine-tuned in mm.
+  - Limits (from/to), flip direction, speed, smooth easing, back-and-forth / repeat / once, scrub slider, keep-this-pose, reset.
+  - "Stop when a moving part hits its fixed part" (uses the kernel distance check).
+  - "Check joint loads": hinge force on two hinges and holding torque at every angle (doors, lids); guide load and tip-over point at every travel (drawers, sliding parts, platforms); fastener count per joint.
+  - Record video reuses the existing Motion-study recorder.
+- Strength test: click-to-place joints and loads, joint kinds, motion types (see FINAL5).
+- Tests added: e2e 10 (beam deflection vs P*L^3/(3EI) on a C-channel), e2e 11 (linkage rigidity, screw advance).
+- Limits: linkage joint loads are not computed (test each link with Strength test); no dynamics (inertia, friction, springs); pin detection for linkages assumes parts overlap at their pins.
