@@ -2,6 +2,513 @@
 <html lang="en">
 <head><script id="aakar-wheel-pre">window.__aakarWheelPreHook=1;window.addEventListener('wheel',function(e){var f=window.__aakarWheelPre;if(f)f(e);},{passive:false,capture:true});</script><script id="aakar-w1-seed">(function(){try{var K='prism.v7.layout',o=JSON.parse(localStorage.getItem(K)||'{}')||{};if(o.w1layout)return;o.collapsed=o.collapsed||{};['Sketch+ examples','Examples','Kernel','Macros','Mesh','Export 3D'].forEach(function(t){if(o.collapsed[t]===undefined)o.collapsed[t]=true;});o.w1layout=1;localStorage.setItem(K,JSON.stringify(o));}catch(e){}})();(function(){try{var K='prism.v7.layout',o=JSON.parse(localStorage.getItem(K)||'{}')||{};if(o.w2layout)return;o.collapsed=o.collapsed||{};if(o.collapsed['Curves & curvature']===undefined)o.collapsed['Curves & curvature']=true;o.w2layout=1;localStorage.setItem(K,JSON.stringify(o));}catch(e){}})();</script>
 <meta charset="utf-8">
+<!--AAKAR-PEN-START-->
+<script id="akp-pen">
+/* Aakar · pen and touch input (Android tablets and phones)
+ *
+ * One gesture grammar for pen and finger, after the native CAD apps on Android (Onshape, Materializr):
+ *   tap = select                 drag = orbit (sketcher: draw / move as the tool says)
+ *   double tap = double-click    long press = right-click menu
+ *   pen barrel button: tap = right-click menu, drag = right-drag (orbit in 3D, pan in a sketch)
+ *   eraser end: never draws; in a sketch a tap erases the item under it
+ *   two fingers = pan / pinch (unchanged), palm rejection while the pen is near
+ *
+ * Why this file exists: on Android, Chrome sends the pen through the touch pipeline (no hover-driven
+ * mouse events, no native right-click, no reliable dblclick), but Aakar's touch fixes were written for
+ * pointerType === 'touch' only, so the pen fell between the two: it behaved like a mouse that could not
+ * right-click, double-click or hold still.
+ */
+(function () {
+  'use strict';
+  if (window.__akpPen) return; window.__akpPen = 1;
+
+  var LONG_MS = 500;            // Android long-press timeout
+  var DBL_MS = 300, DBL_MIN = 40; // Android double-tap timeout / minimum
+  var SLOP = 10;                // CSS px a press may wander and still be a tap
+  var DBL_SLOP = 24;            // second tap must land this close to the first
+  var PALM_MS = 900;            // fingers are ignored this long after the pen was seen
+
+  // loaded at the top of <head>: its window listeners must run before the app's (which stop some pen events)
+  var root = document.documentElement, lastPen = 0, seenPen = false;
+  var now = function () { return performance.now(); };
+  var cv3 = function () { return document.getElementById('cv'); };
+  var skCanvas = function (el) { return el && el.closest ? el.closest('canvas.sk-cv') : null; };
+  var isCanvas = function (el) { return el && (el === cv3() || !!skCanvas(el)); };
+  var ours = new WeakSet();     // events this file dispatched
+  function fire(target, type, o, Ctor) {
+    var ev = new (Ctor || PointerEvent)(type, Object.assign({ bubbles: true, cancelable: true, composed: true, view: window }, o));
+    ours.add(ev); target.dispatchEvent(ev); return ev;
+  }
+  function vibrate() { try { if (navigator.vibrate) navigator.vibrate(18); } catch (e) { /* ignore */ } }
+  function penSeen() {
+    lastPen = now();
+    if (!seenPen) { seenPen = true; root.classList.add('akp-pen'); }
+  }
+
+  /* ---- 0. pointer position for code that only listened to mousemove ---- */
+  window.addEventListener('pointermove', function (e) {
+    if (e.pointerType === 'mouse') return;
+    window.__lastPtr = { x: e.clientX, y: e.clientY }; window.__lastMouse = [e.clientX, e.clientY];
+    if (e.pointerType === 'pen') penSeen();
+  }, true);
+
+  /* ---- 1. palm rejection that does not depend on touch mode being detected ---- */
+  var touches = new Map();      // active finger pointerId -> target
+  var dead = new Set();         // finger pointers we cancelled: swallow the rest of their stream
+  window.addEventListener('pointerdown', function (e) {
+    if (!e.isTrusted || ours.has(e)) return;
+    if (e.pointerType === 'pen') {
+      penSeen();
+      // a palm that landed just before the pen: cancel it so the app does not see two pointers (pinch)
+      touches.forEach(function (t, id) {
+        dead.add(id);
+        fire(t, 'pointercancel', { pointerId: id, pointerType: 'touch', isPrimary: false, button: -1, buttons: 0 });
+      });
+      touches.clear();
+      return;
+    }
+    if (e.pointerType !== 'touch') return;
+    if (seenPen && now() - lastPen < PALM_MS && isCanvas(e.target)) { dead.add(e.pointerId); e.stopImmediatePropagation(); e.preventDefault(); return; }
+    if (isCanvas(e.target)) touches.set(e.pointerId, e.target);   // only fingers on the model / sketch count as a palm
+  }, true);
+  ['pointermove', 'pointerup', 'pointercancel'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (ours.has(e) || e.pointerType !== 'touch') return;
+      if (type !== 'pointermove') touches.delete(e.pointerId);
+      if (dead.has(e.pointerId)) { if (type !== 'pointermove') dead.delete(e.pointerId); e.stopImmediatePropagation(); e.preventDefault(); }
+    }, true);
+  });
+  // a finger long-press that started under the palm must not open a menu while the pen is drawing
+  function penBusy() { return pen !== null || now() - lastPen < 250; }
+  window.addEventListener('pointerdown', function (e) {
+    if (e.isTrusted || ours.has(e) || e.pointerType !== 'mouse' || e.button !== 2 || !penBusy() || !isCanvas(e.target)) return;
+    e.stopImmediatePropagation(); e.preventDefault(); swallowSynthUntil = now() + 60;
+  }, true);
+  var swallowSynthUntil = 0;
+  ['pointerup', 'contextmenu'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (e.isTrusted || ours.has(e) || now() > swallowSynthUntil) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+    }, true);
+  });
+
+  /* ---- 2. the pen itself ---- */
+  var pen = null;               // the pen stroke in progress
+  var lastTap = null;           // for double tap
+  var nativeDbl = 0;
+  window.addEventListener('dblclick', function (e) { if (e.isTrusted) nativeDbl = now(); }, true);
+  function swallowClick() {
+    var sw = function (ev) { ev.stopPropagation(); ev.preventDefault(); };
+    window.addEventListener('click', sw, true); setTimeout(function () { window.removeEventListener('click', sw, true); }, 700);
+  }
+
+  function longPress(p) {
+    p.lp = null; if (p.moved || p.done) return;
+    var t = p.target, x = p.x, y = p.y, id = p.id;
+    var sk = skCanvas(t), c = sk || (t === cv3() ? t : null);
+    if (!c) {                                   // anywhere else (lists, the tree): the browser's own right-click
+      p.done = true; vibrate(); fire(t, 'contextmenu', { clientX: x, clientY: y, button: 2, buttons: 0 }, MouseEvent); swallowClick(); return;
+    }
+    p.done = true; vibrate();
+    var o = { clientX: x, clientY: y, pointerId: id, pointerType: 'mouse', isPrimary: true };
+    if (sk) {
+      // finish the press as a click first (selects what is under the pen), then right-click for its menu
+      fire(c, 'pointerup', Object.assign({}, o, { pointerType: 'pen', button: 0, buttons: 0 }));
+      rightClick(c, o);
+    } else {
+      // a whole right-click, as a mouse makes it (the 3D menu listens to mousedown / mouseup), then select what is under the pen
+      window.__xfCtx = false;
+      rightClick(c, o);
+      if (!window.__xfCtx && !document.querySelector('.x81menu')) {
+        fire(c, 'pointerdown', Object.assign({}, o, { button: 0, buttons: 1, shiftKey: true }));
+        fire(c, 'pointerup', Object.assign({}, o, { button: 0, buttons: 0, shiftKey: true }));
+      }
+    }
+    swallowClick();
+  }
+
+  // pointerdown, mousedown, pointerup, mouseup, contextmenu with the right button: what a real right-click sends
+  function rightClick(c, o) {
+    var d = Object.assign({}, o, { button: 2, buttons: 2 }), u = Object.assign({}, o, { button: 2, buttons: 0 });
+    fire(c, 'pointerdown', d); fire(c, 'mousedown', d, MouseEvent);
+    fire(c, 'pointerup', u); fire(c, 'mouseup', u, MouseEvent);
+    fire(c, 'contextmenu', u, MouseEvent);
+  }
+
+  // a copy of a trusted pen event, re-sent with other buttons (barrel button = right button)
+  function resend(e, type, button, buttons) {
+    var o = { clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY, pointerId: e.pointerId, pointerType: 'pen', isPrimary: true,
+      pressure: e.pressure, tiltX: e.tiltX, tiltY: e.tiltY, button: button, buttons: buttons, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey };
+    var t = (pen && pen.capture) || e.target;
+    fire(t, type, o);
+  }
+
+  window.addEventListener('pointerdown', function (e) {
+    if (!e.isTrusted || ours.has(e) || e.pointerType !== 'pen') return;
+    var eraser = e.button === 5 || (e.buttons & 32) !== 0;
+    var barrel = !eraser && e.button === 0 && (e.buttons & 2) !== 0;
+    pen = { id: e.pointerId, target: e.target, x: e.clientX, y: e.clientY, t: now(), moved: false, done: false, eraser: eraser, barrel: barrel, lp: null, capture: null };
+    if (eraser) {                                // the eraser never draws or orbits
+      e.stopImmediatePropagation(); e.preventDefault();
+      return;
+    }
+    if (barrel) { startBarrel(e); return; }      // Android reports the barrel button as buttons & 2 with button 0: make it a right press
+    // long press = menu; in a sketch only with the Select tool, so a pause before drawing never opens a menu
+    var skSel = !skCanvas(e.target) || !!document.querySelector('.sk-btn.on[data-tool="select"]');
+    if (e.button === 0 && skSel) pen.lp = setTimeout(function () { if (pen) longPress(pen); }, LONG_MS);
+  }, true);
+
+  function startBarrel(e) {
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (!pen) pen = { id: e.pointerId, target: e.target, x: e.clientX, y: e.clientY, t: now(), moved: false, done: false, eraser: false, barrel: true, lp: null, capture: null };
+    pen.capture = isCanvas(e.target) ? e.target : null;
+    resend(e, 'pointerdown', 2, 2);
+  }
+  window.addEventListener('pointermove', function (e) {
+    // the tip touching while the barrel button is held can arrive as a chorded button change (a move with button 0)
+    if (!pen && e.isTrusted && !ours.has(e) && e.pointerType === 'pen' && e.button === 0 && (e.buttons & 3) === 3) { startBarrel(e); return; }
+    if (!e.isTrusted || ours.has(e) || e.pointerType !== 'pen' || !pen || e.pointerId !== pen.id) return;
+    if (!pen.moved && Math.hypot(e.clientX - pen.x, e.clientY - pen.y) > SLOP) { pen.moved = true; if (pen.lp) { clearTimeout(pen.lp); pen.lp = null; } }
+    if (pen.eraser) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    if (pen.done) { e.stopImmediatePropagation(); return; }         // after a long-press menu the pen only holds position
+    if (pen.barrel) { e.stopImmediatePropagation(); resend(e, 'pointermove', -1, 2); }
+  }, true);
+
+  function endPen(e) {
+    if (!e.isTrusted || ours.has(e) || e.pointerType !== 'pen' || !pen || e.pointerId !== pen.id) return;
+    var p = pen; pen = null; if (p.lp) clearTimeout(p.lp);
+    if (p.eraser) {
+      e.stopImmediatePropagation(); e.preventDefault();
+      if (e.type === 'pointerup' && !p.moved) erase(p);
+      return;
+    }
+    if (p.barrel) { e.stopImmediatePropagation(); resend(e, e.type, 2, 0); return; }
+    if (p.done) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    if (e.type !== 'pointerup' || p.moved) { lastTap = null; return; }
+    // double tap -> dblclick, unless the browser already sent one
+    var t = now(), gap = lastTap ? p.t - lastTap.t : -1;   // Android: from the first lift to the second press
+    if (lastTap && gap >= DBL_MIN && gap <= DBL_MS && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) <= DBL_SLOP) {
+      var x = p.x, y = p.y; lastTap = null;
+      setTimeout(function () {
+        if (now() - nativeDbl < 400) return;
+        var el = document.elementFromPoint(x, y); if (!el) return;
+        fire(el, 'dblclick', { clientX: x, clientY: y, button: 0, buttons: 0, detail: 2 }, MouseEvent);
+      }, 60);
+    } else lastTap = { t: t, x: p.x, y: p.y };
+  }
+  window.addEventListener('pointerup', endPen, true);
+  window.addEventListener('pointercancel', endPen, true);
+
+  // eraser tap: in a sketch select the item under it and delete it; elsewhere nothing
+  function erase(p) {
+    var sk = skCanvas(p.target); if (!sk) return;
+    if (!document.querySelector('.sk-btn.on[data-tool="select"]')) return;   // with a drawing tool a tap would place a point
+    var o = { clientX: p.x, clientY: p.y, pointerId: p.id, pointerType: 'pen', isPrimary: true };
+    fire(sk, 'pointerdown', Object.assign({}, o, { button: 0, buttons: 1 }));
+    fire(sk, 'pointerup', Object.assign({}, o, { button: 0, buttons: 0 }));
+    setTimeout(function () {
+      try { sk.focus(); } catch (e) { /* ignore */ }
+      var k = { key: 'Delete', code: 'Delete', keyCode: 46, which: 46, bubbles: true, cancelable: true };
+      fire(sk, 'keydown', k, KeyboardEvent); fire(sk, 'keyup', k, KeyboardEvent);
+    }, 30);
+    swallowClick();
+  }
+
+  /* ---- 3. a small hover ring: Android shows no cursor for a hovering pen ---- */
+  var ring = document.createElement('div'); ring.id = 'akpPenRing';
+  var css = document.createElement('style');
+  css.textContent = '#akpPenRing{position:fixed;left:0;top:0;width:14px;height:14px;margin:-7px 0 0 -7px;border:1.5px solid #3B82F6;border-radius:50%;pointer-events:none;z-index:2147483000;display:none;box-shadow:0 0 0 1px rgba(255,255,255,.5)}' +
+    '#akpPenRing.er{border-color:#ef4444;width:22px;height:22px;margin:-11px 0 0 -11px}' +
+    '.akp-pen canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}';
+  document.head.appendChild(css);
+  var addRing = function () { if (!ring.parentNode && document.body) document.body.appendChild(ring); };
+  if (document.body) addRing(); else document.addEventListener('DOMContentLoaded', addRing);
+  window.addEventListener('pointermove', function (e) {
+    if (e.pointerType !== 'pen') { if (ring.style.display) ring.style.display = ''; return; }
+    var hover = e.buttons === 0 || e.buttons === 32;
+    if (hover && isCanvas(e.target)) {
+      ring.style.display = 'block'; ring.style.transform = 'translate(' + e.clientX + 'px,' + e.clientY + 'px)';
+      ring.classList.toggle('er', (e.buttons & 32) !== 0 || e.button === 5);
+    } else ring.style.display = '';
+  }, true);
+  ['pointerleave', 'pointerout'].forEach(function (t) { window.addEventListener(t, function (e) { if (e.pointerType === 'pen' && isCanvas(e.target)) ring.style.display = ''; }, true); });
+
+  window.AAKAR_PEN = { get seen() { return seenPen; }, LONG_MS: LONG_MS, DBL_MS: DBL_MS };
+})();
+</script>
+<script id="akp-measure">
+/* Aakar · measuring tools straight into the tool card
+ *
+ * REEKON T1 / T1M / T1R tapes (and any measuring tool with a Bluetooth keyboard mode) type each saved reading exactly as
+ * the tool shows it — 12 3/16", 1' 2-3/8", 309.6 mm — followed by Enter, Tab or ; (the tool's "end operator").
+ * This layer turns such a reading into a value of the open tool card:
+ *   - the card has a target field (outlined); the next reading goes there, converted to the model's units, the preview
+ *     updates, and the target moves to the next length field (as BOLDR updates a card with scanned dimensions);
+ *   - with a field focused, the tape's fast keystrokes are recognised, so its Enter fills the field instead of
+ *     committing the card; typing by hand is untouched;
+ *   - with nothing focused, the keystrokes do not trigger shortcuts: they are collected and sent to the target field;
+ *   - in any other length box (sketch dimension, inline value) the reading is tidied so the box understands it.
+ * AAKAR_MEASURE.feed(textOrMM) takes a reading from anywhere else (a direct-Bluetooth driver built on REEKON's SDK).
+ * Loaded first in <head>: its key listener must run before the app's shortcuts.
+ */
+(function () {
+  'use strict';
+  if (window.__akpMeasure) return; window.__akpMeasure = 1;
+  var GAP = 90;          // ms between keystrokes of a tool (a tool sends one every 10–20 ms; a person types slower)
+  var IDLE = 220;        // ms of quiet that ends a reading without an end key
+  var cfg = { on: true, advance: true };
+  try { var sv = JSON.parse(localStorage.getItem('aakar.measure') || '{}'); if (sv.on === false) cfg.on = false; if (sv.advance === false) cfg.advance = false; } catch (e) { /* ignore */ }
+  function save() { try { localStorage.setItem('aakar.measure', JSON.stringify(cfg)); } catch (e) { /* ignore */ } }
+  var now = function () { return performance.now(); };
+  var U = function () { return window.AakarU; };
+  var toast = function (m, bad) { try { if (window.PRISM && window.PRISM.toast) window.PRISM.toast(m, !!bad); } catch (e) { /* ignore */ } };
+
+  /* ---- reading the text a tool types ---- */
+  function norm(s) {
+    return String(s).replace(/[″“”]/g, '"').replace(/[′‘’]/g, "'").replace(/⁄/g, '/')
+      .replace(/(\d)\s*-\s*(\d+\s*\/\s*\d+)/g, '$1 $2')        // 12-3/16  ->  12 3/16 (a tape's mixed number, not a subtraction)
+      .replace(/(\d),(\d)/g, '$1.$2').replace(/\s+/g, ' ').trim();
+  }
+  var looks = function (s) { return /\d/.test(s) && /^[\d\s.,'"″′\/⁄\-+a-z°]{1,40}$/i.test(s); };
+  function toMM(s) { var u = U(); if (!u) return NaN; var v = u.parseNum(norm(s)); return typeof v === 'number' ? v : NaN; }
+  // in the card's unit; mm keeps 4 decimals, other units 8, so the value in mm survives the round trip (309.6 mm = 12.18897638 in)
+  function shown(mm) { var u = U(); var v = u && u.toDisp ? u.toDisp(mm) : mm, mmUnit = !u || !u.unit || u.unit() === 'mm'; return String(+(+v).toFixed(mmUnit ? 4 : 8)); }
+  function pretty(mm) { var u = U(); try { return u && u.fmt ? u.fmt(mm, 4) + (u.sym ? ' ' + u.sym() : '') : mm.toFixed(2) + ' mm'; } catch (e) { return mm.toFixed(2) + ' mm'; } }
+
+  /* ---- the open tool card and its length fields ---- */
+  var isLen = function (el) {
+    if (!el || el.tagName !== 'INPUT' || el.readOnly || el.disabled) return false;
+    if (el.dataset && el.dataset.len === '1') return true;
+    return !!(el.closest && el.closest('#sketcher') && /^(text|number|)$/.test(el.type) && !el.closest('.sk-search'));   // sketch dimension boxes
+  };
+  var sketch = function () { var a = window.AAKAR_SKMEASURE; return a && a.active && a.active() ? a : null; };
+  // the Measurements table takes the reading first while it records (or re-measures a row)
+  function tableTake(text) { var tb = window.AAKAR_MTABLE, mm = toMM(text); return !!(tb && isFinite(mm) && tb.take(text, mm)); }
+  var tableWants = function () { var tb = window.AAKAR_MTABLE; return !!(tb && (tb.record || tb.armed)); };
+  var isTyping = function (el) { return !!el && (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !/^(checkbox|radio|range|button|submit|color|file)$/.test(el.type))); };
+  function card() {
+    var m = document.getElementById('modal'); if (!m || getComputedStyle(m).display === 'none' || m.hidden) return null;
+    var d = m.querySelector('.dlg'); return d && d.offsetWidth ? d : null;
+  }
+  var fields = function (d) { return Array.prototype.filter.call(d.querySelectorAll('input'), function (i) { return isLen(i) && i.offsetWidth > 0; }); };
+  function labelOf(inp) {
+    var n = inp.closest('.aakstep') || inp; for (var p = n.previousElementSibling; p; p = p.previousElementSibling) if (p.tagName === 'LABEL') return p;
+    return null;
+  }
+  var nameOf = function (inp) { var l = labelOf(inp); return l ? (l.firstChild && l.firstChild.nodeType === 3 ? l.firstChild.textContent : l.textContent).trim().replace(/\s*\([^)]*\)\s*$/, '') : (inp.name || 'value'); };
+
+  var target = null;
+  function mark(inp) {
+    if (target && target !== inp) { target.classList.remove('akm-target'); var ol = labelOf(target); if (ol) ol.classList.remove('akm-tl'); }
+    target = inp || null; if (!target) return;
+    target.classList.add('akm-target'); var l = labelOf(target); if (l) l.classList.add('akm-tl');
+  }
+  function ensureTarget() {
+    var d = card(); if (!d) { if (target) mark(null); return null; }
+    var fs = fields(d); if (!fs.length) { mark(null); return null; }
+    if (!target || fs.indexOf(target) < 0) mark(isLen(document.activeElement) && fs.indexOf(document.activeElement) >= 0 ? document.activeElement : fs[0]);
+    return target;
+  }
+  document.addEventListener('focusin', function (e) { var d = card(); if (d && isLen(e.target) && d.contains(e.target)) mark(e.target); }, true);
+  setInterval(function () { if (cfg.on) ensureTarget(); chip(); }, 400);
+  // in the sketcher: a chip saying what the next reading does, with direction buttons for drawing without a hovering pen
+  var chipEl = null;
+  function chip() {
+    var sk = cfg.on && !card() ? sketch() : null, host = sk && document.getElementById('sketcher');
+    if (!host) { if (chipEl) { chipEl.remove(); chipEl = null; } return; }
+    if (!chipEl || !host.contains(chipEl)) {
+      chipEl = document.createElement('div'); chipEl.id = 'akmChip';
+      chipEl.innerHTML = '<span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h18v8H3zM7 8v3M11 8v4M15 8v3M19 8v4"/></svg></span><span class="tx"></span>' +
+        '<span class="dirs" role="group" aria-label="Direction of the next line"><button type="button" data-d="" title="Toward the pen / mouse">Pen</button><button type="button" data-d="1,0" aria-label="Right">→</button><button type="button" data-d="0,1" aria-label="Up">↑</button><button type="button" data-d="-1,0" aria-label="Left">←</button><button type="button" data-d="0,-1" aria-label="Down">↓</button></span>';
+      host.appendChild(chipEl);
+      Array.prototype.forEach.call(chipEl.querySelectorAll('[data-d]'), function (b) {
+        b.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+        b.addEventListener('click', function (e) { e.stopPropagation(); var a = sketch(); if (!a) return; a.dir = b.dataset.d ? b.dataset.d.split(',').map(Number) : null; chip(); });
+      });
+    }
+    chipEl.querySelector('.tx').textContent = sk.next();
+    var dir = sk.dir ? sk.dir.join(',') : '';
+    Array.prototype.forEach.call(chipEl.querySelectorAll('[data-d]'), function (b) { b.classList.toggle('on', b.dataset.d === dir); });
+    chipEl.querySelector('.dirs').style.display = /line length/.test(sk.next()) ? '' : 'none';
+  }
+
+  function fill(inp, text, focusNext) {
+    var mm = toMM(text);
+    if (!isFinite(mm)) { toast('Could not read the measurement “' + text + '”', true); return false; }
+    inp.value = shown(mm);
+    inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+    inp.classList.remove('akm-flash'); void inp.offsetWidth; inp.classList.add('akm-flash');
+    last = { name: nameOf(inp), text: text, mm: mm }; render();
+    toast(nameOf(inp) + ' ← ' + norm(text) + (/mm\s*$/i.test(text) ? '' : '  =  ' + pretty(mm)));
+    var d = card();
+    if (cfg.advance && d) {
+      var fs = fields(d), i = fs.indexOf(inp), nx = i >= 0 ? fs[i + 1] : null;
+      if (nx) { mark(nx); if (focusNext) { nx.focus(); try { nx.select(); } catch (e) { /* ignore */ } } }
+      else { mark(inp); if (focusNext) inp.blur(); }
+    }
+    return true;
+  }
+
+  /* ---- keystrokes ---- */
+  var run = null;        // { el, text, t0, t, gaps: [] } the keystrokes since the last end key
+  var free = null;       // a reading typed with nothing focused: { text, t, timer }
+  var swallowUp = new Set();
+  function burst(r, t) { return r && r.text.length >= 2 && t - r.t <= GAP * 3 && r.gaps.every(function (g) { return g <= GAP; }); }
+
+  var mine = new WeakSet();    // keys this layer re-sends (typing that turned out not to be a tool)
+  window.addEventListener('keydown', function (e) {
+    if (mine.has(e) || !cfg.on || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    // when the key arrived, not when this handler ran (a live preview rebuilding can delay handlers)
+    var k = e.key, t = e.timeStamp || now(), el = document.activeElement, end = k === 'Enter' || k === 'Tab' || k === ';';
+    if (k === 'Shift' || k === 'CapsLock') return;
+    if (isLen(el)) {
+      if (k.length === 1 && !end) {
+        if (run && run.el === el && t - run.t <= GAP * 4) { run.gaps.push(t - run.t); run.text += k; run.t = t; }
+        else run = { el: el, text: k, t0: t, t: t, gaps: [], before: el.value };
+        return;                                              // the key types into the field as usual
+      }
+      if (!end) { if (k !== 'Backspace') run = null; return; }
+      var r = run; run = null;
+      var d = card(), inCard = !!(d && d.contains(el));
+      if (burst(r, t) && looks(r.text)) {                    // a tool typed this
+        if (tableTake(r.text)) { e.preventDefault(); e.stopImmediatePropagation(); el.value = r.before; el.dispatchEvent(new Event('input', { bubbles: true })); return; }
+        if (inCard) { e.preventDefault(); e.stopImmediatePropagation(); fill(el, r.text, true); return; }
+        el.value = norm(r.text); el.dispatchEvent(new Event('input', { bubbles: true }));   // other length box: tidy, then its Enter works
+        if (k === ';') e.preventDefault();
+        return;
+      }
+      var v = el.value, nv = norm(v);                        // typed by hand: only tidy the text (12-3/16" -> 12 3/16")
+      if (nv !== v && looks(v)) { el.value = nv; el.dispatchEvent(new Event('input', { bubbles: true })); }
+      return;
+    }
+    if (isTyping(el)) return;
+    var d2 = card() || (cfg.on && sketch()) || tableWants(); if (!d2) return;
+    // the tool's end key can come just after the quiet-time already took the reading: it belongs to that reading
+    if (!free && end && now() - freeDone < 900) { e.preventDefault(); e.stopImmediatePropagation(); freeDone = 0; return; }
+    // the sketch's dimension picker takes typing itself (its own box): leave the keys to it, a reading types in as well
+    if (!free && !card() && document.querySelector('#sketcher .sk-dm')) return;
+    if (!free) { if (!/^[0-9.]$/.test(k)) return; free = { text: '', t: t, timer: 0, keys: [] }; }
+    var info = { key: k, code: e.code, shiftKey: e.shiftKey, t: t };
+    if (end) { e.preventDefault(); e.stopImmediatePropagation(); finishFree(info); return; }
+    if (k.length === 1 && /[\d\s.,'"″′\/⁄\-+a-z°]/i.test(k)) {
+      e.preventDefault(); e.stopImmediatePropagation(); swallowUp.add(e.code || k);
+      free.text += k; free.t = t; free.keys.push(info);
+      clearTimeout(free.timer); free.timer = setTimeout(function () { finishFree(null); }, IDLE);   // quiet: the reading is complete
+      return;
+    }
+    finishFree(null);                                        // another key: what was held goes on first, then this key
+  }, true);
+  ['keyup', 'keypress'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (mine.has(e)) return;
+      if (free || swallowUp.has(e.code || e.key)) { if (type === 'keyup') swallowUp.delete(e.code || e.key); e.stopImmediatePropagation(); }
+    }, true);
+  });
+  var freeDone = 0;
+  // the held keys came at a tool's pace (one every 10–20 ms): a reading. Otherwise a person typed them: hand them on.
+  function toolPace(f, endKey) {
+    if (f.keys.length < 2) return false;
+    for (var i = 1; i < f.keys.length; i++) if (f.keys[i].t - f.keys[i - 1].t > GAP) return false;
+    return !endKey || endKey.t - f.keys[f.keys.length - 1].t <= GAP * 3;
+  }
+  function replay(keys) {
+    var to = document.activeElement && document.activeElement !== document.body ? document.activeElement : (document.querySelector('canvas.sk-cv') || document.body);
+    keys.forEach(function (k) {
+      ['keydown', 'keyup'].forEach(function (type) {
+        var ev = new KeyboardEvent(type, { key: k.key, code: k.code, shiftKey: k.shiftKey, bubbles: true, cancelable: true });
+        mine.add(ev); swallowUp.delete(k.code || k.key); to.dispatchEvent(ev);
+      });
+    });
+  }
+  function finishFree(endKey) {
+    var f = free; free = null; if (!f) return; clearTimeout(f.timer);
+    if (!toolPace(f, endKey)) { replay(endKey ? f.keys.concat([endKey]) : f.keys); return; }
+    if (!endKey) freeDone = now();                           // its end key may still come: it belongs to this reading
+    var txt = f.text.trim(); if (!looks(txt)) return;
+    if (tableTake(txt)) return;
+    var inp = ensureTarget();
+    if (inp) { fill(inp, txt, false); return; }
+    var sk = sketch(); if (!sk) return;
+    var mm = toMM(txt); if (!isFinite(mm)) { toast('Could not read the measurement “' + txt + '”', true); return; }
+    last = { name: 'sketch', text: txt, mm: mm }; render(); sk.reading(mm);
+  }
+
+  /* ---- small panel: Tools ▸ Measuring tool ---- */
+  var last = null, pane = null;
+  function render() {
+    if (!pane) return;
+    pane.querySelector('[data-on]').classList.toggle('on', cfg.on);
+    pane.querySelector('[data-adv]').classList.toggle('on', cfg.advance);
+    var t = ensureTarget();
+    pane.querySelector('[data-tg]').textContent = t ? nameOf(t) : 'open a tool card (Box, Extrude, Fillet…)';
+    pane.querySelector('[data-last]').textContent = last ? last.name + ' ← ' + norm(last.text) + '  (' + pretty(last.mm) + ')' : 'none yet';
+  }
+  function panel() {
+    if (pane) { pane.remove(); pane = null; return; }
+    pane = document.createElement('div'); pane.id = 'akmPane'; pane.setAttribute('role', 'dialog'); pane.setAttribute('aria-label', 'Measuring tool');
+    pane.innerHTML =
+      '<header><b>Measuring tool</b><button type="button" data-x aria-label="Close">×</button></header>' +
+      '<p>Readings from a REEKON tape (T1, T1M, T1R) or any measuring tool in <b>keyboard mode</b> go straight into the open tool card: into the outlined field, then on to the next.</p>' +
+      '<ol><li>On the tool, turn on Keyboard Mode and pair it with this device as a Bluetooth keyboard.</li><li>Set its end key to Enter or Tab.</li><li>Open a tool (Box, Extrude…), measure, press the tool\'s save button.</li></ol>' +
+      '<p><b>In a sketch</b>: with Line, tap the start, point the pen and measure: each reading draws the next line that long, with its dimension. Rectangle: width, then height. Circle: diameter. Select a line, circle or two points and a reading sets their dimension.</p>' +
+      '<button type="button" class="akm-row" data-on><span>Take readings into the card</span><i></i></button>' +
+      '<button type="button" class="akm-row" data-adv><span>Move to the next field after a reading</span><i></i></button>' +
+      '<div class="akm-kv"><span>Next reading goes to</span><b data-tg></b></div><div class="akm-kv"><span>Last reading</span><b data-last></b></div>' +
+      '<label class="akm-try">Try it: type or paste a reading here, then Enter<input type="text" placeholder="12 3/16&quot;   or   309.6 mm" data-try></label>' +
+      '<button type="button" class="akm-row" data-tbl style="margin-top:8px"><span>Measurements table: measure, name and keep readings…</span></button>';
+    document.body.appendChild(pane);
+    pane.querySelector('[data-x]').onclick = panel;
+    pane.querySelector('[data-tbl]').onclick = function () { panel(); if (window.AAKAR_MTABLE) window.AAKAR_MTABLE.open(); };
+    pane.querySelector('[data-on]').onclick = function () { cfg.on = !cfg.on; save(); render(); };
+    pane.querySelector('[data-adv]').onclick = function () { cfg.advance = !cfg.advance; save(); render(); };
+    pane.querySelector('[data-try]').addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return; e.preventDefault(); e.stopPropagation();
+      var v = this.value.trim(); if (!v) return; var tg = ensureTarget();
+      if (tg) fill(tg, v, false); else { var mm = toMM(v); last = { name: 'test', text: v, mm: mm }; render(); toast(isFinite(mm) ? norm(v) + ' = ' + pretty(mm) : 'Could not read “' + v + '”', !isFinite(mm)); }
+      this.value = '';
+    });
+    render();
+  }
+
+  var css = document.createElement('style');
+  css.textContent =
+    'input.akm-target{outline:2px solid #F59E0B!important;outline-offset:1px}' +
+    'label.akm-tl::after{content:"  · next reading";color:#F59E0B;font-weight:500;font-size:11px}' +
+    'input.akm-flash{animation:akmF .7s ease}@keyframes akmF{0%{background:rgba(245,158,11,.45)}100%{background:inherit}}' +
+    '#akmPane{position:fixed;left:16px;top:120px;z-index:2147482500;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 96px);overflow:auto;padding:0 14px 14px;box-sizing:border-box;' +
+    'background:var(--s-panel,#1F2227);color:var(--s-text,#E4E7EB);border:1px solid var(--s-border,#30353C);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.45);font:13px/1.45 Inter,"Segoe UI",system-ui,sans-serif}' +
+    '#akmPane header{display:flex;justify-content:space-between;align-items:center;height:46px;font-size:14px}' +
+    '#akmPane header button{width:36px;height:36px;border:0;background:none;color:inherit;font-size:22px;cursor:pointer}' +
+    '#akmPane p,#akmPane ol{margin:0 0 10px;color:var(--s-text2,#A9B1BB)}#akmPane ol{padding-left:18px}' +
+    '#akmPane .akm-row{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:40px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}' +
+    '#akmPane .akm-row i{flex:none;position:relative;width:34px;height:20px;border-radius:10px;background:var(--s-border,#30353C)}' +
+    '#akmPane .akm-row i::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}' +
+    '#akmPane .akm-row.on i{background:var(--s-acc,#3B82F6)}#akmPane .akm-row.on i::after{left:16px}' +
+    '#akmPane .akm-kv{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--s-border,#30353C)}#akmPane .akm-kv span{color:var(--s-text3,#8C95A0)}#akmPane .akm-kv b{font-weight:500;text-align:right}' +
+    '#akmPane .akm-try{display:block;margin-top:10px;color:var(--s-text3,#8C95A0);font-size:12px}' +
+    '#akmChip{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:8px;max-width:calc(100% - 24px);padding:5px 6px 5px 10px;border-radius:18px;background:rgba(31,34,39,.94);border:1px solid #F59E0B;color:#F3F4F6;font:500 12.5px Inter,system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.3);pointer-events:auto}' +
+    '#akmChip .ic{color:#F59E0B;display:flex}#akmChip .tx{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '#akmChip .dirs{display:flex;gap:2px;margin-left:4px}#akmChip .dirs button{min-width:34px;height:30px;border:1px solid #3A4049;border-radius:8px;background:#272B31;color:#D1D5DB;font:500 13px Inter,system-ui,sans-serif;cursor:pointer}' +
+    '#akmChip .dirs button.on{background:#F59E0B;border-color:#F59E0B;color:#1A1205}' +
+    '#akmPane .akm-try input{display:block;width:100%;box-sizing:border-box;margin-top:6px;height:38px;padding:0 10px;border:1px solid var(--s-border,#30353C);border-radius:8px;background:var(--s-panel2,#272B31);color:inherit;font:14px "JetBrains Mono",ui-monospace,monospace}';
+  (document.head || document.documentElement).appendChild(css);
+
+  window.AAKAR_MEASURE = {
+    panel: panel, get on() { return cfg.on; }, set on(v) { cfg.on = !!v; save(); render(); },
+    // a reading from a direct connection (REEKON SDK, BOLDR, another app): text as shown on the tool, or a number in mm
+    feed: function (r) {
+      var txt = typeof r === 'number' ? r + ' mm' : String(r); if (tableTake(txt)) return true;
+      var inp = ensureTarget(); if (inp) return fill(inp, txt, false);
+      var sk = sketch(), mm = toMM(txt); if (!sk || !isFinite(mm)) return false; last = { name: 'sketch', text: txt, mm: mm }; render(); return sk.reading(mm);
+    },
+    parse: function (s) { return toMM(s); }, norm: norm, shown: shown,
+    // the field the next value goes to; after(inp): move it on to the length field after inp (as after a reading)
+    setTarget: function (inp) { if (isLen(inp)) { mark(inp); render(); } },
+    after: function (inp) { var d = card(); if (!d) return null; var fs = fields(d), nx = fs[fs.indexOf(inp) + 1]; mark(nx || inp); render(); return nx || null; }
+  };
+})();
+</script>
+<!--AAKAR-PEN-END-->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="aakar-version" content="1.0.0">
 <title>Aakar — Parametric · NURBS · SubD · Analysis · Drawings · Render</title>
@@ -7343,7 +7850,7 @@ body.aaktouch #modal .dlg{width:auto!important}
         function hook() {
           if (hooked) return; hooked = true;
           cv.addEventListener('pointerdown', (e) => {
-            if (!S.on || e.button !== 0 || e.altKey && false) return; const [x, y] = loc2(e), tol = e.pointerType === 'touch' ? 26 : 15; let hit = null, bd = 1e9;
+            if (!S.on || e.button !== 0 || e.altKey && false) return; const [x, y] = loc2(e), tol = e.pointerType === 'touch' ? 26 : e.pointerType === 'pen' ? 20 : 15; let hit = null, bd = 1e9;
             if (S.sfPick) { S.sfPick = false; S.sf = 'pick'; setStart(snapW(x, y, e)); e.stopImmediatePropagation(); e.preventDefault(); return; }
             if (S.pk) {
               const k = S.pk; S.pk = null; e.stopImmediatePropagation(); e.preventDefault();
@@ -10815,6 +11322,106 @@ function faceEdgeItems(loops) {
       const map = { b: () => setTool('spline'), s: () => setTool('select'), l: () => setTool('line'), r: () => setTool('rect'), u: () => setTool('crect'), o: () => setTool('circle2'), g: () => setTool('polyin'), c: () => setTool('circle'), a: () => setTool('arc'), p: () => setTool('point'), x: toggleConstr, h: () => applyCon('horizontal'), v: () => applyCon('vertical'), t: () => applyCon('tangent'), e: () => applyCon('equal'), d: () => applyDim(), f: fit };
       if (map[k]) act(map[k]);
     };
+/*AKP-SKM-START*/
+    // Aakar · measuring tool readings inside the 2D sketcher (inserted by tools/apply-akp.js; runs in the sketcher's scope)
+    //   Line (start placed):   each reading draws the next segment that long, toward the pen / mouse (15° steps), and goes on from its end
+    //   Rectangle (corner placed): first reading = width, second = height, toward the pointer's quadrant
+    //   Circle (centre placed): reading = diameter
+    //   Select tool:           the reading becomes the dimension of the selection (line, circle / arc, 2 points, point + line),
+    //                          or the new value of a selected dimension; with the dimension list open it goes to its active row
+    window.AAKAR_SKMEASURE = (function () {
+      const api = { dir: null, rw: null, lastDir: null };
+      const fmtL = (v) => { try { return window.AakarU ? window.AakarU.fmt(v) + ' ' + (window.AakarU.sym ? window.AakarU.sym() : 'mm') : v.toFixed(2) + ' mm'; } catch (e0) { return v.toFixed(2) + ' mm'; } };
+      const unitV = (v) => { const l = Math.hypot(v[0], v[1]); return l > 1e-9 ? [v[0] / l, v[1] / l] : null; };
+      function aim(a) {
+        if (api.dir) return api.dir;
+        let d = null; if (st.mouse) { const m = toW(st.mouse); d = unitV([m[0] - a[0], m[1] - a[1]]); }
+        if (!d) d = api.lastDir || [1, 0];
+        if (st.free) return d;                                                 // Shift: any angle
+        const step = Math.PI / 12, an = Math.round(Math.atan2(d[1], d[0]) / step) * step;
+        return [Math.cos(an), Math.sin(an)].map((q) => (Math.abs(q) < 1e-12 ? 0 : q));
+      }
+      function place(w) { st.snap = { w: w }; try { clickDraw(0, 0); } finally { st.snap = null; } }
+      // keep what was just drawn on screen: zoom out to fit when a reading lands outside the view
+      function keepInView(pts) {
+        try {
+          const W = cv.clientWidth, H = cv.clientHeight, m = 30;
+          if (pts.some((w) => { const q = toS(w); return q[0] < m || q[1] < m || q[0] > W - m || q[1] > H - m; })) fit();
+        } catch (e0) { /* view helpers not available: leave the view */ }
+      }
+      // a driving dimension with exactly this value on the newest entity (unless it would over-constrain the sketch)
+      function fixNewest(type, v) {
+        const e = sk.ents[sk.ents.length - 1]; if (!e) return;
+        let c = sk.cons.find((x) => x.type === type && x.e && x.e[0] === e.id && !x.driven);
+        if (c) { c.v = v; } else {
+          const rk = K.analyze(sk).rank; c = addCon({ type: type, e: [e.id] }); c.v = v;
+          if (K.analyze(sk).rank <= rk) sk.cons.pop();
+        }
+        try { K.solve(sk); } catch (e0) { /* keep */ } changed(); draw();
+      }
+      // the sketcher's own "set this dimension" (adds it, or swaps a fixed size into a driving one, or reverts with a message)
+      function setDim(spec, mm) {
+        if (typeof dpSet === 'function') return dpSet(spec, mm + ' mm');
+        push(); const c = Object.assign({}, spec); K.initSign(sk, c); c.v = mm; addCon(c); try { K.solve(sk); } catch (e0) { /* keep */ } changed(); draw(); return true;
+      }
+      function dimSel(mm) {
+        const sp = selParts(), pts = sp.pts, ents = sp.ents, lines = sp.lines, circs = sp.circs;
+        const cons = st.sel.filter((q) => q.kind === 'con').map((q) => sk.cons.find((x) => x.id === q.id)).filter(Boolean);
+        let spec = null;
+        if (cons.length === 1 && !pts.length && !ents.length) {
+          const k = cons[0]; if (k.type === 'angle') { toast('That dimension is an angle: a tape reading cannot go there', true); return true; }
+          spec = { type: k.type, e: k.e.slice() }; if (k.kind) spec.kind = k.kind;
+        }
+        else if (lines.length === 1 && !pts.length && !circs.length) spec = { type: 'length', e: [lines[0].id] };
+        else if (circs.length === 1 && !pts.length && !lines.length) spec = circs[0].type === 'circle' ? { type: 'diameter', e: [circs[0].id] } : { type: 'radius', e: [circs[0].id] };
+        else if (pts.length === 2 && !ents.length) spec = { type: 'distance', e: pts };
+        else if (pts.length === 1 && lines.length === 1 && !circs.length) spec = { type: 'distance', kind: 'pl', e: [pts[0], lines[0].id] };
+        else { toast('Select a line, a circle or two points (or a dimension), then take the reading', true); return true; }
+        setDim(spec, mm);
+        return true;
+      }
+      api.active = () => !!root.isConnected;
+      api.next = function () {                                                // what the next reading will do (for the status chip)
+        if (!root.isConnected) return '';
+        if (typeof dm !== 'undefined' && dm.open) return 'Next reading → the dimension row';
+        const t = st.tool;
+        if (t === 'line') return st.draft ? 'Point the pen where it goes · next reading → line length' : 'Tap the start point, then measure';
+        if (t === 'rect') return st.draft ? (api.rw == null ? 'Next reading → width' : 'Width ' + fmtL(api.rw) + ' · next reading → height') : 'Tap the first corner, then measure';
+        if (t === 'circle') return st.draft ? 'Next reading → diameter' : 'Tap the centre, then measure';
+        if (t === 'select') return st.sel.length ? 'Next reading → dimension of the selection' : 'Draw (Line, Rectangle, Circle) or select something to dimension';
+        return 'Readings work with Line, Rectangle, Circle and Select';
+      };
+      api.reading = function (mm) {
+        if (!root.isConnected) return false;
+        if (!(mm > 0)) { toast('The reading must be more than 0', true); return true; }
+        if (typeof dm !== 'undefined' && dm.open && typeof dmApplyValue === 'function') { dmApplyValue(dm.act, String(mm)); return true; }
+        const t = st.tool;
+        try {
+          if (t === 'line' && st.draft) {
+            const a = st.draft.start.w, d = aim(a); api.lastDir = d;
+            const n0 = sk.ents.length, b = [a[0] + d[0] * mm, a[1] + d[1] * mm]; place(b);
+            if (sk.ents.length > n0) { fixNewest('length', mm); toast('Line ' + fmtL(mm)); keepInView([a, b]); }   // the notice also names the undo step
+            return true;
+          }
+          if (t === 'rect' && st.draft) {
+            if (api.rwDraft !== st.draft) { api.rw = null; api.rwDraft = st.draft; }   // a new rectangle starts with its width
+            if (api.rw == null) { api.rw = mm; toast('Width ' + fmtL(mm) + ' · now measure the height'); draw(); return true; }
+            const a = st.draft.start.w, m = st.mouse ? toW(st.mouse) : [a[0] + 1, a[1] + 1];
+            const w = api.rw; api.rw = null;
+            const b = [a[0] + (m[0] >= a[0] ? 1 : -1) * w, a[1] + (m[1] >= a[1] ? 1 : -1) * mm]; place(b);
+            toast('Rectangle ' + fmtL(w) + ' × ' + fmtL(mm)); keepInView([a, b]); return true;
+          }
+          if (t === 'circle' && st.draft) {
+            const c = st.draft.start.w, r = mm / 2; place([c[0] + r, c[1]]); fixNewest('diameter', mm); toast('Circle Ø ' + fmtL(mm));
+            keepInView([[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]]); return true;
+          }
+          if ((t === 'line' || t === 'rect' || t === 'circle') && !st.draft) { toast(api.next(), false); return true; }
+          return dimSel(mm);
+        } catch (err) { toast(err.message || String(err), true); return true; }
+      };
+      return api;
+    })();
+    /*AKP-SKM-END*/
     window.addEventListener('keydown', keyH, true);
     const shiftH = (e) => { if (e.key !== 'Shift' || !root.isConnected) return; const was = st.free; st.free = e.type === 'keydown'; if (was !== st.free && st.tool !== 'select' && st.mouse) { const sn = lineAssist(snapAt(st.mouse[0], st.mouse[1])); st.snap = sn; draw(); } try { snapChip(); } catch (e0) { /* ignore */ } };
     const blurH = () => { if (st.free) { st.free = false; try { snapChip(); } catch (e0) { /* ignore */ } } };
@@ -11399,7 +12006,7 @@ function faceEdgeItems(loops) {
         else if (e.key === 'Escape') { e.preventDefault(); inp.blur(); cv.focus(); }
         else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Tab') { e.preventDefault(); dm.act = i; dmMove((e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) ? -1 : 1, true); }
       });
-      el.addEventListener('focusin', (e) => { const inp = e.target; if (inp.classList && inp.classList.contains('vi')) { dm.act = +inp.dataset.i; dmMark(); setTimeout(() => { try { inp.select(); } catch (e0) { /* ignore */ } }, 0); } });
+      el.addEventListener('focusin', (e) => { const inp = e.target; if (inp.classList && inp.classList.contains('vi')) { dm.act = +inp.dataset.i; dmMark(); if (dm._ty && Date.now() - dm._ty.t < 300) return; setTimeout(() => { try { inp.select(); } catch (e0) { /* ignore */ } }, 0); } });
       const hd = el.querySelector('header');
       hd.onpointerdown = (e) => { if (e.target.tagName === 'BUTTON') return; dm.user = true; hd.setPointerCapture(e.pointerId); const r = el.getBoundingClientRect(), rr = root.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top; hd.onpointermove = (ev) => { el.style.left = Math.max(0, Math.min(rr.width - 120, ev.clientX - rr.left - dx)) + 'px'; el.style.top = Math.max(0, Math.min(rr.height - 40, ev.clientY - rr.top - dy)) + 'px'; }; hd.onpointerup = () => { hd.onpointermove = null; }; };
     }
@@ -11596,7 +12203,8 @@ function faceEdgeItems(loops) {
     }
     function dmType(ch) {
       const inp = dmInput(dm.act); if (!inp) return false;
-      inp.focus(); inp.value = ch; try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e0) { /* ignore */ } return true;
+      const tNow = Date.now(), ae = document.activeElement, typed = dm._ty && dm._ty.i === dm.act && tNow - dm._ty.t < 2500 ? (ae && ae.matches && ae.matches('.sk-dm input.vi') ? ae.value : dm._ty.s) : '';
+      dm._ty = { i: dm.act, s: typed + ch, t: tNow }; inp.focus(); inp.value = dm._ty.s; try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e0) { /* ignore */ } return true;
     }
     /** a number typed in a row: add that dimension (or change the existing one) with exactly that value — "already fixed" is handled by the swap logic */
     function dmApplyValue(i, raw) {
@@ -40771,6 +41379,7 @@ body.sk-simplelight .btn.primary,body.sk-simplelight .panel button.primary{backg
     { id: 'palette', name: 'Palette', tag: 'OPTION 8', desc: 'Roomy. One thin menu row, a vertical strip of big labelled tools on the left, the browser as a slide-over, one-row selection bar.', c: ['#0a101b', '#0f1828', '#ff8a3d', '#6f93d0'], r1: '#080d17', r2: '#0f1828', ic: '#ffb178', big: true },
     { id: 'simple', name: 'Simple', tag: 'NEW', desc: 'Flat and calm: Inter type, 82px ribbon with labelled line icons, 264px model tree, property panel, timeline strip, slim status bar. Dark.', c: ['#2A2E35', '#1D2025', '#3B82F6', '#A9B1BB'], r1: '#1D2025', r2: '#1D2025', ic: '#A9B1BB', big: true },
     { id: 'simplelight', name: 'Simple light', tag: 'NEW', desc: 'The Simple interface in light: white panels, light-grey canvas, blue accent.', c: ['#E3E6EA', '#F7F8FA', '#2563EB', '#4B5562'], r1: '#F7F8FA', r2: '#F7F8FA', ic: '#4B5562', big: true },
+    { id: 'touch', name: 'Touch', tag: 'TABLET + PHONE', desc: 'For Android tablets and phones: full-screen model, tool rail (bottom bar on a phone), slide-over Browser and Properties, big buttons, pen-friendly.', c: ['#2A2E35', '#1D2025', '#3B82F6', '#A9B1BB'], r1: '#1D2025', r2: '#1D2025', ic: '#A9B1BB', big: true },
     { id: 'bench', name: 'Workbench', tag: 'OPTION 7', desc: 'Fusion-style. Workspace tab strip, large labelled blue icons, docked Browser + Properties, timeline.', c: ['#0a101b', '#0f1828', '#3b82f6', '#6f93d0'], r1: '#080d17', r2: '#0f1828', ic: '#69a9ff', big: true }
   ];
   // viewport background + body colours per skin (null = keep the original)
@@ -40786,6 +41395,7 @@ body.sk-simplelight .btn.primary,body.sk-simplelight .panel button.primary{backg
     bench: { bg: [0.040, 0.063, 0.105], grid: { major: [0.17, 0.26, 0.44], ma: 0.8, minor: [0.09, 0.14, 0.26], na: 0.6 }, pal: [[0.44, 0.58, 0.84], [0.50, 0.64, 0.88], [0.40, 0.54, 0.80], [0.48, 0.62, 0.86], [0.46, 0.58, 0.76], [0.42, 0.60, 0.86], [0.54, 0.62, 0.82]] }
   };
   VIEW.simple = Object.assign({}, VIEW.pro, { bg: [0.165, 0.180, 0.208], grid: { major: [0.27, 0.29, 0.33], ma: 0.8, minor: [0.20, 0.215, 0.245], na: 0.6 } });
+  VIEW.touch = VIEW.simple;
   VIEW.simplelight = Object.assign({}, VIEW.graphite, { bg: [0.89, 0.90, 0.918], grid: { major: [0.70, 0.73, 0.77], ma: 0.85, minor: [0.80, 0.82, 0.85], na: 0.7 } });
   var get = function () { try { return localStorage.getItem(KEY); } catch (e) { return null; } };
   var put = function (v) { try { localStorage.setItem(KEY, v); } catch (e) { /* storage blocked */ } };
@@ -40804,7 +41414,8 @@ body.sk-simplelight .btn.primary,body.sk-simplelight .panel button.primary{backg
     if (!SKINS.some(function (s) { return s.id === id; })) id = 'bench';
     SKINS.forEach(function (s) { document.body.classList.remove('sk-' + s.id); });
     document.body.classList.add('sk-' + id);
-    if (id === 'palette' || id === 'simple' || id === 'simplelight') document.body.classList.add('sk-bench');
+    if (id === 'palette' || id === 'simple' || id === 'simplelight' || id === 'touch') document.body.classList.add('sk-bench');
+    if (id === 'touch') document.body.classList.add('sk-simple');
     try { var RP = window.AAKAR_RIGHTPANEL; if (RP) { if (id === 'palette' && !window.__palWas) { window.__palWas = 1; RP.minimise(); } else if (id !== 'palette' && window.__palWas) { window.__palWas = 0; RP.restore(); } } } catch (e2) { /* optional */ }
     [120, 400, 900].forEach(function (ms) { setTimeout(function () { window.dispatchEvent(new Event('resize')); try { window.PRISM.redraw(); } catch (e1) { /* ignore */ } }, ms); });
     put(id); applyView(id);
@@ -40946,6 +41557,8 @@ body.sk-simplelight .btn.primary,body.sk-simplelight .panel button.primary{backg
     ver(); setTimeout(ver, 1500); setTimeout(ver, 4000);
     var saved = get(), migrated = false; try { migrated = localStorage.getItem('aakar.uiSkinV') === 'simple1'; } catch (e) { /* storage blocked */ }
     if (!migrated) { try { localStorage.setItem('aakar.uiSkinV', 'simple1'); } catch (e) { /* storage blocked */ } if (saved !== 'simplelight') saved = 'simple'; }   // the Simple interface is the new default (once; later choices are kept)
+    try { var tOnly = /Android/i.test(navigator.userAgent) || (matchMedia('(pointer:coarse)').matches && !matchMedia('(any-pointer:fine)').matches);
+      if (tOnly && localStorage.getItem('aakar.uiSkinT') !== '1') { localStorage.setItem('aakar.uiSkinT', '1'); saved = 'touch'; } } catch (e) { /* storage blocked */ }
     apply(saved || 'simple');
     if (!migrated) { try { if (window.AakarMenus && window.AakarMenus.enable) window.AakarMenus.enable(false); } catch (e) { /* keep the compact toolbar */ } }   // the Simple interface shows the full labelled ribbon (turn the compact toolbar back on in Preferences)
     window.AAKAR_UI = { set: apply, open: function () { pop.classList.add('open'); }, skins: SKINS.map(function (s) { return s.id; }) };
@@ -50660,18 +51273,19 @@ File.prototype.text=function(){var f=this;return f.slice(0,8).arrayBuffer().then
     const selHasFace = (b, fi) => st.sel && st.sel.type === 'face' && st.sel.bodyId === b.key && st.sel.faces.indexOf(fi) >= 0;
     const selHasEdge = (b, le) => st.sel && st.sel.type === 'edge' && st.sel.bodyId === b.key && st.sel.edges.indexOf(le) >= 0;
     const prevDown = P.hooks.pointerDown, prevMove = P.hooks.pointerMove, prevUp = P.hooks.pointerUp, prevKey = P.hooks.keydown;
-    function target(x, y) {
+    function target(x, y, dm) {
+      dm = dm || cfg.dMode;
       const M = R.matrices(), ray = R.ray(x, y, M), top = P.pickAt(x, y); if (top && (top.kind === 'item' || top.kind === 'srfedge')) return null;
       const fh = P.pickFace ? P.pickFace(ray) : null;
       const eh = P.pickEdge ? P.pickEdge(x, y, fh, M, 5) : null;          // works whatever the selection filter is
-      if (eh && eh.body && eh.le) { if (cfg.dMode === 'sel' && !selHasEdge(eh.body, eh.le)) return null; return { kind: 'edge', h: eh }; }
-      if (fh && fh.body) { const Fc = fh.body.solid.F[fh.fi]; if (!Fc || !Fc.n) return null; if (cfg.dMode === 'sel' && !selHasFace(fh.body, fh.fi)) return null; return { kind: 'face', h: fh }; }
+      if (eh && eh.body && eh.le) { if (dm === 'sel' && !selHasEdge(eh.body, eh.le)) return null; return { kind: 'edge', h: eh }; }
+      if (fh && fh.body) { const Fc = fh.body.solid.F[fh.fi]; if (!Fc || !Fc.n) return null; if (dm === 'sel' && !selHasFace(fh.body, fh.fi)) return null; return { kind: 'face', h: fh }; }
       return null;
     }
     P.hooks.pointerDown = (x, y, e) => {
       DD = null;
       if (cfg.dMode !== 'off' && e.button === 0 && !e.altKey && !e.ctrlKey && !e.metaKey && st.pointers.size < 2 && !busy() && !gizmoHit(x, y) && !st.itemSel) {
-        const t = target(x, y); if (t && e.shiftKey && t.kind !== 'edge') return prevDown ? prevDown(x, y, e) : false; if (t) DD = { kind: t.kind, h: t.h, x0: x, y0: y, started: false, shift: e.shiftKey, add: false };
+        const t = target(x, y, (e.pointerType === 'pen' || e.pointerType === 'touch') && cfg.dMode === 'any' && !window.__aakDDAnyTouch ? 'sel' : cfg.dMode); if (t && e.shiftKey && t.kind !== 'edge') return prevDown ? prevDown(x, y, e) : false; if (t) DD = { kind: t.kind, h: t.h, x0: x, y0: y, started: false, shift: e.shiftKey, add: false };
       }
       return prevDown ? prevDown(x, y, e) : false;
     };
@@ -68706,9 +69320,10 @@ window.AAKAR_VERSION = '1.0.0';
     var st = document.createElement('style'); st.textContent = '#aakCalc .aT{padding:3px 10px;border-radius:6px;border:1px solid #3a4a60;background:none;color:#9fb3d1;cursor:pointer;font:inherit}#aakCalc .aT.on{background:#ff8a3d;color:#1a0f06;border-color:#ff8a3d;font-weight:700}#aakCalc input,#aakCalc select{background:#0b0f14;color:#fff;border:1px solid #3a4a60;border-radius:6px;padding:6px 8px;font:14px ui-monospace,monospace}'; pop.appendChild(st);
     document.body.appendChild(pop); show(tab || 'calc');
     var hd = pop.querySelector('#aakCH'), dx = 0, dy = 0, drag = false;
-    hd.addEventListener('mousedown', function (e) { if (e.target.closest('button')) return; drag = true; var r = pop.getBoundingClientRect(); dx = e.clientX - r.left; dy = e.clientY - r.top; e.preventDefault(); });
-    document.addEventListener('mousemove', function (e) { if (!drag || !pop) return; pop.style.left = (e.clientX - dx) + 'px'; pop.style.top = (e.clientY - dy) + 'px'; pop.style.right = 'auto'; });
-    document.addEventListener('mouseup', function () { drag = false; });
+    hd.style.touchAction = 'none';
+    hd.addEventListener('pointerdown', function (e) { if (e.target.closest('button')) return; drag = true; var r = pop.getBoundingClientRect(); dx = e.clientX - r.left; dy = e.clientY - r.top; try { hd.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } e.preventDefault(); });
+    hd.addEventListener('pointermove', function (e) { if (!drag || !pop) return; pop.style.left = (e.clientX - dx) + 'px'; pop.style.top = (e.clientY - dy) + 'px'; pop.style.right = 'auto'; });
+    hd.addEventListener('pointerup', function () { drag = false; }); hd.addEventListener('pointercancel', function () { drag = false; });
     pop.addEventListener('click', function (e) { var b = e.target.closest('button'); if (b && b.dataset.x) { pop.remove(); pop = null; return; } if (b && b.dataset.t) { show(b.dataset.t); return; } var r = e.target.closest('.r'); if (r) copy(r.dataset.c); });
   }
   function show(tab) {
@@ -68731,5 +69346,756 @@ window.AAKAR_VERSION = '1.0.0';
   window.AAKAR_UNITS = { rows: rows, evalExpr: evalExpr, open: open };
 })();
 </script>
+<!--AAKAR-AKP-START-->
+<style id="akp-shell-css">
+/* Aakar · interface shell styles (Simple desktop refinements + Touch skin). Uses the Simple skin's --s-* tokens. */
+
+/* ===== shared: menus, drop-downs ===== */
+.akp-dd{position:fixed;z-index:2147483001;min-width:230px;max-height:calc(100vh - 60px);overflow:auto;background:var(--s-panel,#1F2227);border:1px solid var(--s-border,#30353C);border-radius:8px;padding:4px;box-shadow:0 12px 30px rgba(0,0,0,.35);font:12.5px Inter,"Segoe UI",system-ui,sans-serif}
+.akp-mi{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:30px;padding:0 10px;border:0;background:none;color:var(--s-text,#E4E7EB);text-align:left;border-radius:5px;font:inherit;cursor:pointer}
+.akp-mi:hover,.akp-mi:focus-visible{background:var(--s-hover,#2B3038);outline:none}
+.akp-mi i{flex:none;position:relative;width:30px;height:18px;border-radius:9px;background:var(--s-border,#30353C)}
+.akp-mi i::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
+.akp-mi i.on{background:var(--s-acc,#3B82F6)}.akp-mi i.on::after{left:14px}
+.akp-sep{height:1px;background:var(--s-border,#30353C);margin:4px 6px}
+.akp-ib{display:inline-flex;align-items:center;justify-content:center;width:30px;height:28px;border:0;border-radius:5px;background:transparent;color:var(--s-text2,#A9B1BB);cursor:pointer}
+.akp-ib:hover{background:var(--s-hover,#2B3038);color:var(--s-text,#E4E7EB)}
+
+/* ===== Simple (desktop) ===== */
+#akpMenus,#akpQuick,#akpSearch,#akpGear,#akpNav{display:none}
+body.akp #akpMenus{display:flex!important;align-items:center;margin-left:4px}
+body.akp #akpMenus button{height:28px;padding:0 9px;border:0;background:none;border-radius:5px;color:var(--s-text2);font:12px Inter,"Segoe UI",system-ui,sans-serif;cursor:pointer}
+body.akp #akpMenus button:hover,body.akp #akpMenus button.on{background:var(--s-hover);color:var(--s-text)}
+body.akp #akpQuick{display:flex!important;align-items:center;gap:1px;padding-left:6px;margin-left:4px;border-left:1px solid var(--s-border)}
+body.akp #akpSearch{display:flex!important;align-items:center;gap:8px;width:230px;height:28px;margin:0 8px 0 auto;padding:0 10px;border:1px solid var(--s-border);border-radius:6px;background:var(--s-panel2);color:var(--s-text3);font:12px Inter,system-ui,sans-serif;cursor:pointer}
+body.akp #akpSearch span{flex:1;text-align:left}
+body.akp #akpSearch kbd{font:11px "JetBrains Mono",ui-monospace,monospace;padding:1px 5px;border:1px solid var(--s-border);border-radius:4px;color:var(--s-text2)}
+body.akp #akpSearch:hover{border-color:var(--s-acc)}
+body.akp #akpGear{display:inline-flex!important;margin:0 2px}
+/* clutter that now lives in the menus */
+body.akp #x855bar,body.akp .x6bar,body.akp #akHome{display:none!important}
+/* still laid out (other modules place their buttons next to Preferences only while it is on screen), just not seen */
+body.akp #aakCalcBtn,body.akp #aakDsgBtn,body.akp #aakar-pref-safe-btn{position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;padding:0!important;margin:0!important;border:0!important;overflow:hidden!important;clip-path:inset(50%)!important;opacity:0!important;pointer-events:none!important}
+body.akp #tbEdit{display:none!important}
+body.akp #wsPills{flex:0 1 auto!important;margin-left:8px!important}
+/* ribbon: the first three tools of a group large, the rest in three small rows */
+body.akp #toolbar .gbody{display:grid!important;grid-template-rows:repeat(3,19px);grid-auto-flow:column;grid-auto-columns:max-content;column-gap:2px;row-gap:1px;align-content:start;justify-content:start}
+body.akp #toolbar .gbody>.tbtn{flex-direction:row!important;height:19px!important;min-width:0!important;padding:0 7px 0 5px!important;gap:6px!important;justify-content:flex-start!important;align-items:center!important}
+body.akp #toolbar .gbody>.tbtn svg{width:15px!important;height:15px!important;flex:none}
+body.akp #toolbar .gbody>.tbtn span{font-size:11px!important;white-space:nowrap}
+body.akp #toolbar .gbody>.tbtn:nth-child(-n+3){grid-row:1/span 3;flex-direction:column!important;height:59px!important;min-width:54px!important;padding:4px 4px 0!important;gap:4px!important;justify-content:flex-start!important}
+body.akp #toolbar .gbody>.tbtn:nth-child(-n+3) svg{width:24px!important;height:24px!important}
+body.akp #toolbar .grp{padding:1px 6px 0!important}
+body.akp #toolbar .ghead{height:15px!important}
+/* viewport: one navigation bar instead of the grid of small view buttons */
+body.akp #akpNav{display:flex!important;position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:21;align-items:center;gap:1px;padding:3px;border-radius:8px;background:var(--s-float);border:1px solid var(--s-border)}
+body.akp .akp-nsep{width:1px;height:18px;background:var(--s-border);margin:0 3px}
+body.akp:not(.akp-vb) #aakVC .vb{display:none!important}
+body.akp #nwLaunch{display:none!important}
+body.akp #uxCoach{bottom:58px!important}
+/* browser panel: quieter helpers */
+body.akp #fbulk .r1 .muted{display:none!important}
+body.akp #ak-foldbar button{height:24px;font-size:11px;background:transparent!important;border-color:var(--s-border)!important;color:var(--s-text2)!important}
+
+/* ===== Touch skin (Android tablet + phone) ===== */
+body.sk-touch.sk-simple{--akt-top:52px;--akt-rail:88px;--akt-bottom:0px;--akt-subp:0px;--akt-tl:0px;font-family:Inter,"Segoe UI",system-ui,sans-serif}
+body.sk-touch.sk-simple.akt-phone{--akt-top:48px;--akt-rail:0px;--akt-bottom:66px;--akt-subp:46px}
+body.sk-touch.sk-simple.x81-tl{--akt-tl:62px}
+body.sk-touch.sk-simple.akt-short{--akt-top:44px;--akt-rail:76px}
+body.sk-touch.sk-simple.akt-short .akt-tb{min-height:50px;padding:4px 2px}
+body.sk-touch.sk-simple.akt-short .akt-fb{width:44px;height:44px}
+body.sk-touch.sk-simple.akt-short .akt-fb span{display:none}
+body.sk-touch.sk-simple.akt-short #aktFab,body.sk-touch.sk-simple.akt-short #aktFabL{gap:6px;bottom:8px}
+body.sk-touch.sk-simple.akt-short #aakNavPill{top:auto!important;bottom:8px!important;right:64px!important}
+body.sk-touch.sk-simple.akt-short #uxCoach{display:none!important}
+body.sk-touch.sk-simple.akt-short #aakVC{transform:scale(.6)}
+body.sk-touch.sk-simple.akt-focus,body.sk-touch.sk-simple.akt-sk{--akt-rail:0px;--akt-bottom:0px;--akt-subp:0px}
+/* the classic chrome stays laid out off screen (modules look for visible buttons in it), the touch bars replace it */
+body.sk-touch.sk-simple #top{position:fixed!important;left:0!important;top:0!important;width:1280px!important;transform:translateY(-200%)!important;visibility:visible;pointer-events:none!important}
+body.sk-touch.sk-simple #status{display:none!important}
+/* the app never pans sideways: sheets parked off screen must not widen the page */
+html:has(body.sk-touch),body.sk-touch.sk-simple{overflow:hidden!important;overscroll-behavior:none}
+body.sk-touch.sk-simple #main{overflow:clip!important}
+body.sk-touch.sk-simple #main{top:var(--akt-top)!important;left:var(--akt-rail)!important;right:0!important;bottom:calc(var(--akt-bottom) + var(--akt-subp) + var(--akt-tl))!important}
+body.sk-touch.sk-simple #x81tl{left:var(--akt-rail)!important;right:0!important;bottom:calc(var(--akt-bottom) + var(--akt-subp))!important;height:62px!important}
+body.sk-touch.sk-simple #x81tl::before{display:none!important}
+body.sk-touch.sk-simple #x81tl .ctl button,body.sk-touch.sk-simple #x81tl .rt button,body.sk-touch.sk-simple #x81tl .it{min-height:40px}
+
+/* top bar */
+#aktTop,#aktRail,#aktSubP,#aktFab,#aktFabL{display:none}
+body.sk-touch.sk-simple #aktTop{position:fixed;left:0;right:0;top:0;height:var(--akt-top);z-index:40;display:flex;align-items:center;gap:4px;padding:0 6px;background:var(--s-chrome);border-bottom:1px solid var(--s-border);color:var(--s-text);box-sizing:border-box}
+body.sk-touch.sk-simple .akt-ib{flex:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:10px;background:transparent;color:var(--s-text2);cursor:pointer}
+body.sk-touch.sk-simple .akt-ib:active,body.sk-touch.sk-simple .akt-ib.on{background:var(--s-hover);color:var(--s-text)}
+body.sk-touch.sk-simple #aktDoc{display:inline-flex;align-items:center;gap:6px;height:40px;max-width:28vw;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--s-text);font:600 15px Inter,system-ui,sans-serif;cursor:pointer}
+body.sk-touch.sk-simple #aktDoc .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.sk-touch.sk-simple #aktWs{flex:none;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;margin-left:4px;border:1px solid var(--s-border);border-radius:18px;background:var(--s-panel2);color:var(--s-text);font:500 14px Inter,system-ui,sans-serif;cursor:pointer}
+body.sk-touch.sk-simple #aktSub{display:flex;gap:6px;min-width:0;overflow-x:auto;scrollbar-width:none;margin-left:6px}
+body.sk-touch.sk-simple #aktSub::-webkit-scrollbar{display:none}
+body.sk-touch.sk-simple .akt-sp{flex:1}
+body.sk-touch.sk-simple .akt-chip{flex:none;height:36px;padding:0 14px;border:1px solid var(--s-border);border-radius:18px;background:transparent;color:var(--s-text2);font:500 14px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+body.sk-touch.sk-simple .akt-chip.on{background:var(--s-sel);border-color:var(--s-acc);color:var(--s-selText,#BFD6FF)}
+body.sk-touch.sk-simple .akt-chip.ws{background:var(--s-panel2);color:var(--s-text)}
+body.sk-touch.sk-simple.akt-phone #aktWs,body.sk-touch.sk-simple.akt-phone #aktSub{display:none}
+body.sk-touch.sk-simple.akt-phone #aktDoc{max-width:40vw;font-size:14px}
+
+/* tool rail (tablet) */
+body.sk-touch.sk-simple #aktRail{position:fixed;left:0;top:var(--akt-top);bottom:0;width:var(--akt-rail);z-index:35;display:flex;flex-direction:column;gap:2px;padding:4px 6px 20px;box-sizing:border-box;overflow-x:hidden;overflow-y:auto;background:var(--s-chrome);border-right:1px solid var(--s-border);scrollbar-width:none;-webkit-overflow-scrolling:touch}
+body.sk-touch.sk-simple #aktRail::-webkit-scrollbar{display:none}
+body.sk-touch.sk-simple .akt-gl{flex:none;padding:10px 2px 3px;font:500 10px Inter,system-ui,sans-serif;letter-spacing:.4px;text-transform:uppercase;color:var(--s-text3);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.sk-touch.sk-simple .akt-tb{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;min-height:60px;padding:6px 2px;border:0;border-radius:10px;background:transparent;color:var(--s-text);font:11px/1.15 Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation}
+body.sk-touch.sk-simple .akt-tb svg{width:24px;height:24px;flex:none;stroke:var(--s-icon,#A9B1BB);fill:none;stroke-width:1.5}
+body.sk-touch.sk-simple .akt-tb span{max-width:100%;text-align:center;overflow-wrap:anywhere}
+body.sk-touch.sk-simple .akt-tb i{font-style:normal;color:var(--s-text3)}
+body.sk-touch.sk-simple .akt-tb:active{background:var(--s-hover)}
+body.sk-touch.sk-simple .akt-tb.on{background:var(--s-sel)}
+body.sk-touch.sk-simple .akt-tb.on svg{stroke:var(--s-acc)}
+/* bottom bar (phone) */
+body.sk-touch.sk-simple.akt-phone #aktRail{top:auto;right:0;width:auto;height:var(--akt-bottom);flex-direction:row;align-items:center;padding:4px 6px;border-right:0;border-top:1px solid var(--s-border);overflow-x:auto;overflow-y:hidden}
+body.sk-touch.sk-simple.akt-phone .akt-gl{width:1px;height:36px;padding:0;margin:0 4px;font-size:0;background:var(--s-border)}
+body.sk-touch.sk-simple.akt-phone .akt-tb{width:66px;min-height:56px;padding:4px 2px}
+body.sk-touch.sk-simple.akt-phone .akt-tb span{max-height:2.3em;overflow:hidden}
+body.sk-touch.sk-simple.akt-phone #aktSubP{position:fixed;left:0;right:0;bottom:var(--akt-bottom);height:var(--akt-subp);z-index:35;display:flex;align-items:center;gap:6px;padding:0 8px;box-sizing:border-box;overflow-x:auto;scrollbar-width:none;background:var(--s-chrome);border-top:1px solid var(--s-border)}
+body.sk-touch.sk-simple.akt-phone #aktSubP .akt-chip{height:34px}
+body.sk-touch.sk-simple.akt-focus #aktRail,body.sk-touch.sk-simple.akt-focus #aktSubP,body.sk-touch.sk-simple.akt-sk #aktRail,body.sk-touch.sk-simple.akt-sk #aktSubP{display:none!important}
+
+/* Browser and Properties: slide-over sheets */
+body.sk-touch.sk-simple #left.panel,body.sk-touch.sk-simple #right.panel{position:absolute!important;top:10px!important;bottom:10px!important;width:min(340px,calc(100vw - 130px))!important;z-index:28;display:flex!important;flex-direction:column;overflow:auto!important;padding:10px 0 8px!important;box-sizing:border-box;border:1px solid var(--s-border)!important;border-radius:14px!important;box-shadow:0 18px 48px rgba(0,0,0,.45);transition:transform .22s ease,opacity .18s ease;opacity:0;pointer-events:none}
+body.sk-touch.sk-simple #left.panel{left:10px!important;right:auto!important;transform:translateX(calc(-100% - 30px))}
+body.sk-touch.sk-simple #right.panel{right:10px!important;left:auto!important;transform:translateX(calc(100% + 30px))}
+body.sk-touch.sk-simple.akt-lo #left.panel,body.sk-touch.sk-simple.akt-ro #right.panel{transform:none;opacity:1;pointer-events:auto}
+body.sk-touch.sk-simple #left.panel::before,body.sk-touch.sk-simple #right.panel::before,body.sk-touch.sk-simple #lpMin,body.sk-touch.sk-simple #rpMin{display:none!important}
+body.sk-touch.sk-simple.akt-phone #left.panel,body.sk-touch.sk-simple.akt-phone #right.panel{top:auto!important;bottom:0!important;left:0!important;right:0!important;width:auto!important;height:64%;border-radius:16px 16px 0 0!important;transform:translateY(calc(100% + 20px))}
+body.sk-touch.sk-simple.akt-phone.akt-lo #left.panel,body.sk-touch.sk-simple.akt-phone.akt-ro #right.panel{transform:none}
+body.sk-touch.sk-simple #featList .fitem{min-height:46px;align-items:center}
+body.sk-touch.sk-simple .panel input,body.sk-touch.sk-simple .panel select,body.sk-touch.sk-simple .panel button{min-height:36px}
+body.sk-touch.sk-simple #fbulk .r1 .muted{display:none!important}
+
+/* floating buttons on the model */
+body.sk-touch.sk-simple #aktFab,body.sk-touch.sk-simple #aktFabL{position:absolute;bottom:12px;z-index:24;display:flex;flex-direction:column;gap:8px}
+body.sk-touch.sk-simple #aktFab{right:12px}
+body.sk-touch.sk-simple #aktFabL{left:12px}
+body.sk-touch.sk-simple .akt-fb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:56px;height:56px;border:1px solid var(--s-border);border-radius:14px;background:var(--s-float);color:var(--s-text2);font:500 10px Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+body.sk-touch.sk-simple .akt-fb:active{background:var(--s-hover)}
+body.sk-touch.sk-simple .akt-fb.on{background:var(--s-sel);border-color:var(--s-acc);color:var(--s-acc)}
+body.sk-touch.sk-simple.akt-phone .akt-fb{width:48px;height:48px;border-radius:12px}
+body.sk-touch.sk-simple.akt-phone .akt-fb span{display:none}
+body.sk-touch.sk-simple.akt-sk #aktFab,body.sk-touch.sk-simple.akt-sk #aktFabL{display:none!important}
+body.sk-touch.sk-simple.akt-lo #aktFabL{left:min(362px,calc(100vw - 118px))}
+body.sk-touch.sk-simple.akt-ro #aktFab{right:min(362px,calc(100vw - 118px))}
+body.sk-touch.sk-simple.akt-phone.akt-lo #aktFabL,body.sk-touch.sk-simple.akt-phone.akt-ro #aktFab{display:none!important}
+/* things on the model that the touch layout replaces or moves */
+body.sk-touch.sk-simple #aakVC{transform:scale(.82);transform-origin:top right}
+body.sk-touch.sk-simple.akt-phone #aakVC{transform:scale(.62)}
+body.sk-touch.sk-simple #aakVC .vb,body.sk-touch.sk-simple #nwLaunch,body.sk-touch.sk-simple #aakVC .afg,body.sk-touch.sk-simple #aakChip .afg,body.sk-touch.sk-simple #uxCoach .afg{display:none!important}
+body.sk-touch.sk-simple #frmDirectPill{top:84px!important;bottom:auto!important;left:12px!important}
+body.sk-touch.sk-simple #aakNavPill{left:auto!important;right:12px!important;top:112px!important;bottom:auto!important;transform:none!important}
+body.sk-touch.sk-simple.akt-phone #aakNavPill{top:auto!important;bottom:236px!important;flex-direction:column}
+body.sk-touch.sk-simple.akt-phone #uxCoach{display:none!important}
+body.sk-touch.sk-simple #x81tl{padding-top:0!important;align-items:center}
+body.sk-touch.sk-simple #hint{max-width:calc(100% - 180px);white-space:normal}
+body.sk-touch.sk-simple #uxCoach{left:50%!important;right:auto!important;transform:translateX(-50%);bottom:12px!important;max-width:calc(100% - 170px);flex-wrap:wrap}
+body.sk-touch.sk-simple #uxCoach button{min-height:40px}
+body.sk-touch.sk-simple .uni-pop button,body.sk-touch.sk-simple .x81menu button{min-height:44px!important;font-size:14px!important}
+
+/* phone: tool dialogs become a bottom sheet; the floating field-help card and the one-finger switch step aside */
+body.sk-touch.sk-simple.akt-phone #modal .dlg{left:0!important;right:0!important;top:auto!important;bottom:0!important;width:auto!important;max-width:none!important;max-height:58vh!important;transform:none!important;border-radius:16px 16px 0 0!important;overflow:auto!important;box-shadow:0 -12px 36px rgba(0,0,0,.45)}
+body.sk-touch.sk-simple.akt-phone #aakFH{display:none!important}
+body.sk-touch.sk-simple.akt-phone:has(#modal:not(.hidden)) #aakNavPill,body.sk-touch.sk-simple.akt-phone:has(#akmTable) #aakNavPill{display:none!important}
+body.sk-touch.sk-simple.akt-phone.akt-lo #aakNavPill,body.sk-touch.sk-simple.akt-phone.akt-ro #aakNavPill{display:none!important}
+body.sk-touch.sk-simple #modal .dlg input,body.sk-touch.sk-simple #modal .dlg select,body.sk-touch.sk-simple #modal .dlg button{min-height:40px}
+
+/* drawers and sheets */
+.akt-sheet{position:fixed;inset:0;z-index:2147482000;font-family:Inter,"Segoe UI",system-ui,sans-serif}
+.akt-bd{position:absolute;inset:0;background:rgba(0,0,0,.42)}
+.akt-pn{position:absolute;top:0;bottom:0;left:0;width:min(360px,88vw);display:flex;flex-direction:column;background:var(--s-panel,#1F2227);color:var(--s-text,#E4E7EB);border-right:1px solid var(--s-border,#30353C);box-shadow:0 18px 48px rgba(0,0,0,.45);animation:aktIn .2s ease}
+@keyframes aktIn{from{transform:translateX(-30px);opacity:0}to{transform:none;opacity:1}}
+.akt-pn header{flex:none;display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 6px 0 16px;border-bottom:1px solid var(--s-border,#30353C);font-size:15px}
+.akt-x{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:10px;background:none;color:var(--s-text2,#A9B1BB)}
+.akt-sc{flex:1;overflow:auto;padding:6px 8px 24px;-webkit-overflow-scrolling:touch}
+.akt-sec h4{margin:14px 8px 4px;font:500 11px Inter,system-ui,sans-serif;letter-spacing:.5px;text-transform:uppercase;color:var(--s-text3,#8C95A0)}
+.akt-sheet .akp-mi{min-height:46px;font-size:15px;border-radius:8px}
+.akt-chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 6px}
+.akt-sheet .akt-chip{flex:none;height:36px;padding:0 14px;border:1px solid var(--s-border,#30353C);border-radius:18px;background:transparent;color:var(--s-text2,#A9B1BB);font:500 14px Inter,system-ui,sans-serif}
+.akt-sheet .akt-chip.on{background:var(--s-sel);border-color:var(--s-acc);color:var(--s-selText,#BFD6FF)}
+</style>
+<script id="akp-shell">
+/* Aakar · interface shell
+ *  - Simple / Simple light (desktop): title-bar menus, compact two-size ribbon, viewport navigation bar
+ *  - Touch (Android tablet + phone): full-screen model, tool rail (tablet) or bottom bar (phone),
+ *    Browser / Properties as slide-over sheets, floating Multi-select, Navigation lock, Fit and History buttons
+ * Every control here drives the app's own buttons (by id or selector), so tools behave exactly as before.
+ */
+(function () {
+  'use strict';
+  if (window.__akpShell) return; window.__akpShell = 1;
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var body = document.body;
+  var mode = function () { return body.classList.contains('sk-touch') ? 'touch' : (body.classList.contains('sk-simple') || body.classList.contains('sk-simplelight')) ? 'simple' : ''; };
+  function h(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+  var IC = {
+    menu: 'M4 7h16M4 12h16M4 17h16', undo: 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3', redo: 'M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3',
+    search: 'M4 10a6 6 0 1 0 12 0a6 6 0 1 0-12 0M15 15l5 5', gear: 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2',
+    tree: 'M4 5h6M4 12h6M4 19h6M14 5h6M14 12h6M14 19h6', props: 'M4 6h16M4 12h10M4 18h13', hist: 'M12 7v5l3 2M3 12a9 9 0 1 0 3-6.7M3 4v4h4',
+    multi: 'M4 4h7v7H4zM13 13h7v7h-7zM16 4h4v4h-4zM4 16h4v4H4z', lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z', fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+    home: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', persp: 'M3 7l6-3 12 3-6 3zM3 7v10l12 3V10M21 7v10l-6 3', views: 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+    section: 'M4 8l8-4 8 4v8l-8 4-8-4zM3 12h18', measure: 'M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2', wheel: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8',
+    focus: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M9 9h6v6H9z', chev: 'M6 9l6 6 6-6', close: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', orbit: 'M4 12a8 3.5 0 1 0 16 0a8 3.5 0 1 0-16 0M12 4v16'
+  };
+  var svg = function (k, s) { return '<svg viewBox="0 0 24 24" width="' + (s || 18) + '" height="' + (s || 18) + '" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[k] + '"/></svg>'; };
+
+  /* ---------- driving the app's own controls ---------- */
+  function find(t) { if (!t) return null; if (t.charAt(0) === '#' || t.charAt(0) === '.' || t.indexOf('[') >= 0) return $(t); return document.getElementById(t); }
+  function press(t, anchor) {
+    var el = typeof t === 'string' ? find(t) : t; if (!el) return false;
+    window.__popAnchor = anchor || null;
+    try { el.click(); } catch (e) { console.error(e); }
+    setTimeout(function () { if (window.__popAnchor === anchor) window.__popAnchor = null; }, 400);
+    if (anchor) setTimeout(function () { placePop(anchor); }, 0);
+    return true;
+  }
+  // put a ribbon dropdown next to the control that opened it (a hidden original has no position of its own)
+  function placePop(anchor) {
+    var p = $('.uni-pop'); if (!p || !anchor) return;
+    var r = anchor.getBoundingClientRect(), w = p.offsetWidth, hh = p.offsetHeight;
+    var x, y;
+    if (body.classList.contains('akt-phone') && mode() === 'touch') { x = Math.max(8, Math.min(r.left, innerWidth - w - 8)); y = Math.max(8, r.top - hh - 6); }
+    else if (mode() === 'touch') { x = r.right + 6; y = Math.max(8, Math.min(r.top, innerHeight - hh - 8)); }
+    else { x = Math.max(8, Math.min(r.left, innerWidth - w - 8)); y = r.bottom + 4; }
+    p.style.left = x + 'px'; p.style.top = y + 'px';
+  }
+  var byTitle = function (sel, re) { var r = null; $$(sel).some(function (b) { if (re.test(b.title || '') || re.test(b.textContent || '')) { r = b; return true; } return false; }); return r; };
+  var vb = function (re) { return function () { return byTitle('#aakVC .vb button', re); }; };
+  var x855 = function (re) { return function () { return byTitle('#x855bar button', re); }; };
+  function toggleTimeline() {
+    var on = !body.classList.contains('x81-tl');
+    body.classList.toggle('x81-tl', on);
+    setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 30);
+    return on;
+  }
+
+  /* ---------- one menu model for the desktop title bar and the touch drawer ---------- */
+  var MENUS = [
+    ['File', [['New', 'tb-new'], ['Open…', 'tb-open'], ['Save', 'tb-save'], ['Save as…', 'tb-x85saveas'], null, ['Import ▸', 'tb-fold_Import'], ['Export ▸', 'tb-fold_Export'], null,
+      ['Auto-save', 'tb-x10save'], ['Versions', 'tb-ver'], ['Link file', 'tb-link'], null, ['Start page', 'akHome']]],
+    ['Edit', [['Undo', 'tb-undo'], ['Redo', 'tb-redo'], null, ['Copy', 'tb-bcopy'], ['Paste', 'tb-bpaste'], ['Duplicate', 'tb-dup'], ['Delete', 'tb-del'], null,
+      ['Select all', 'tb-x85all'], ['Invert selection', 'tb-x85inv'], ['Selection mode', 'tb-x85mode']]],
+    ['View', [['Browser', 'akBrowBtn', 'tog'], ['Properties', 'akPropBtn', 'tog'], ['Timeline', toggleTimeline, 'tl'], ['4 windows', 'akQuadBtn', 'tog'], null,
+      ['Home view', vb(/^Home/)], ['Fit all', vb(/^Fit all/)], ['Perspective / orthographic', vb(/^Ortho/)], null,
+      ['Sketches on / off', 'tb-sk3dvis'], ['Construction lines on / off', 'tb-sk3dcon'], ['Sketch aids', 'tb-aids'], ['Navigation wheel', 'nwLaunch'], null,
+      ['Interface style…', 'skBtn']]],
+    ['Tools', [['Search commands', x855(/^Search/)], ['All tools…', x855(/^All other tools/)], null,
+      ['Measurements table…', function () { return window.AAKAR_MTABLE ? { click: window.AAKAR_MTABLE.open } : null; }],
+      ['Measuring tool (REEKON, keyboard mode)…', function () { return window.AAKAR_MEASURE ? { click: window.AAKAR_MEASURE.panel } : null; }], ['Measure', 'tb-x10meas'], ['Section', 'tb-x10sec'], ['Parameters', 'tb-x10par'], null,
+      ['Calculator', 'aakCalcBtn'], ['Designers', 'aakDsgBtn'], ['Model scale', 'akScaleMenu'], ['Macros', 'tb-ikmacro'], ['Render', 'tb-v8render'], null, ['Record an issue', 'aakRecBtn']]],
+    ['Help', [['Help', 'tb-help'], ['Tutorials and lessons', function () { return $('#wsPills button[data-ws="learn"]'); }], ['Examples ▸', 'tb-uni_Examples'], ['Demos ▸', 'tb-fold_Demos'], null, ['Preferences', 'aakar-pref-safe-btn']]]
+  ];
+  function resolve(t) { return typeof t === 'function' ? t : function () { return find(t); }; }
+  function menuItems(list, anchorFor, after) {
+    var frag = document.createDocumentFragment(), lastSep = true;
+    list.forEach(function (it) {
+      if (!it) { if (!lastSep) { frag.appendChild(h('div', 'akp-sep')); lastSep = true; } return; }
+      var get = resolve(it[1]), isFn = typeof it[1] === 'function' && it[2] === 'tl';
+      var el = isFn ? null : get(); if (!isFn && !el) return;
+      var b = h('button', 'akp-mi'); b.type = 'button';
+      var on = it[2] === 'tog' ? el.classList.contains('on') : it[2] === 'tl' ? body.classList.contains('x81-tl') : null;
+      b.innerHTML = '<span>' + it[0] + '</span>' + (on === null ? '' : '<i class="' + (on ? 'on' : '') + '"></i>');
+      b.addEventListener('click', function () {
+        if (after) after();
+        if (isFn) { it[1](); return; }
+        var target = get(); if (target) press(target, /▸/.test(it[0]) ? anchorFor() : null);
+      });
+      frag.appendChild(b); lastSep = false;
+    });
+    return frag;
+  }
+
+  /* ---------- Simple (desktop) ---------- */
+  var dd = null;
+  function closeDD() { if (dd) { dd.remove(); dd = null; } $$('#akpMenus button.on').forEach(function (b) { b.classList.remove('on'); }); }
+  function openDD(btn, list) {
+    closeDD(); btn.classList.add('on');
+    dd = h('div', 'akp-dd'); dd.appendChild(menuItems(list, function () { return btn; }, closeDD));
+    body.appendChild(dd);
+    var r = btn.getBoundingClientRect(); dd.style.left = Math.min(r.left, innerWidth - dd.offsetWidth - 8) + 'px'; dd.style.top = (r.bottom + 2) + 'px';
+  }
+  document.addEventListener('pointerdown', function (e) { if (dd && !dd.contains(e.target) && !e.target.closest('#akpMenus')) closeDD(); }, true);
+  window.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeDD(); closeSheet(); } }, true);
+
+  function buildSimple() {
+    var row1 = $('#top .row1'); if (!row1 || $('#akpMenus')) return;
+    var m = h('nav', '', ''); m.id = 'akpMenus'; m.setAttribute('aria-label', 'Menus');
+    MENUS.forEach(function (M) {
+      var b = h('button', '', M[0]); b.type = 'button';
+      b.addEventListener('click', function () { if (b.classList.contains('on')) closeDD(); else openDD(b, M[1]); });
+      b.addEventListener('pointerenter', function () { if (dd && !b.classList.contains('on')) openDD(b, M[1]); });
+      m.appendChild(b);
+    });
+    var brand = $('.brand', row1); if (brand && brand.nextSibling) row1.insertBefore(m, brand.nextSibling); else row1.appendChild(m);
+    var q = h('div', '', ''); q.id = 'akpQuick';
+    [['undo', 'tb-undo', 'Undo'], ['redo', 'tb-redo', 'Redo']].forEach(function (x) { var b = h('button', 'akp-ib', svg(x[0], 16)); b.type = 'button'; b.title = x[2]; b.setAttribute('aria-label', x[2]); b.addEventListener('click', function () { press(x[1]); }); q.appendChild(b); });
+    m.after(q);
+    var s = h('button', '', svg('search', 14) + '<span>Search commands</span><kbd>Ctrl K</kbd>'); s.id = 'akpSearch'; s.type = 'button';
+    s.addEventListener('click', function () { var t = x855(/^Search/)(); if (t) press(t, s); });
+    var g = h('button', 'akp-ib', svg('gear', 16)); g.id = 'akpGear'; g.type = 'button'; g.title = 'Preferences'; g.setAttribute('aria-label', 'Preferences');
+    g.addEventListener('click', function () { press('aakar-pref-safe-btn'); });
+    var sk = $('#skBtn', row1); if (sk) { row1.insertBefore(s, sk); row1.insertBefore(g, sk.nextSibling); } else { row1.appendChild(s); row1.appendChild(g); }
+    buildNav();
+  }
+  function buildNav() {
+    var vp = $('#viewport'); if (!vp || $('#akpNav')) return;
+    var n = h('div', '', ''); n.id = 'akpNav';
+    var items = [['home', 'Home view (0)', vb(/^Home/)], ['fit', 'Fit all (F)', vb(/^Fit all/)], ['persp', 'Perspective / orthographic', vb(/^Ortho/)], ['orbit', 'Free orbit / turntable', vb(/^Free orbit/)], null,
+      ['section', 'Section', function () { return find('tb-x10sec'); }], ['measure', 'Measure', function () { return find('tb-x10meas'); }], null,
+      ['views', 'More view buttons', function () { body.classList.toggle('akp-vb'); return null; }], ['wheel', 'Navigation wheel (N)', function () { return find('nwLaunch'); }]];
+    items.forEach(function (it) {
+      if (!it) { n.appendChild(h('span', 'akp-nsep')); return; }
+      var b = h('button', 'akp-ib', svg(it[0], 16)); b.type = 'button'; b.title = it[1]; b.setAttribute('aria-label', it[1]);
+      b.addEventListener('click', function () { var t = it[2](); if (t) press(t); });
+      n.appendChild(b);
+    });
+    vp.appendChild(n);
+  }
+
+  /* ---------- Touch (tablet + phone) ---------- */
+  var sheet = null;
+  function closeSheet() { if (sheet) { sheet.remove(); sheet = null; } }
+  function openSheet(title, fill, side) {
+    closeSheet();
+    sheet = h('div', 'akt-sheet ' + (side || 'left'));
+    var bd = h('div', 'akt-bd'), pn = h('div', 'akt-pn');
+    pn.innerHTML = '<header><b>' + title + '</b><button type="button" class="akt-x" aria-label="Close">' + svg('close', 18) + '</button></header><div class="akt-sc"></div>';
+    bd.addEventListener('click', closeSheet); pn.querySelector('.akt-x').addEventListener('click', closeSheet);
+    fill(pn.querySelector('.akt-sc')); sheet.appendChild(bd); sheet.appendChild(pn); body.appendChild(sheet);
+  }
+  function drawer() {
+    openSheet('Aakar', function (sc) {
+      var ws = h('section', 'akt-sec', '<h4>Workspace</h4>'), wrap = h('div', 'akt-chips');
+      $$('#wsPills button[data-ws]').forEach(function (b) { var c = h('button', 'akt-chip' + (b.classList.contains('on') ? ' on' : ''), b.textContent.trim()); c.type = 'button'; c.addEventListener('click', function () { closeSheet(); press(b); }); wrap.appendChild(c); });
+      ws.appendChild(wrap); sc.appendChild(ws);
+      MENUS.forEach(function (M) { var s = h('section', 'akt-sec', '<h4>' + M[0] + '</h4>'); s.appendChild(menuItems(M[1], function () { return $('#aktMenuBtn'); }, closeSheet)); sc.appendChild(s); });
+      var t = h('section', 'akt-sec', '<h4>Touch</h4>');
+      [['Navigation lock: one finger only orbits', 'lock'], ['Multi-select: taps add to the selection', 'multi']].forEach(function (x) {
+        var b = h('button', 'akp-mi', '<span>' + x[0] + '</span><i class="' + (flags[x[1]] ? 'on' : '') + '"></i>'); b.type = 'button';
+        b.addEventListener('click', function () { setFlag(x[1], !flags[x[1]]); b.querySelector('i').className = flags[x[1]] ? 'on' : ''; });
+        t.appendChild(b);
+      });
+      sc.appendChild(t);
+    }, 'left');
+  }
+  function docs() {
+    openSheet('Projects', function (sc) {
+      $$('#x8tabs .x8t').forEach(function (t) {
+        var nm = ($('.nm', t) || t).textContent.trim(), b = h('button', 'akp-mi', '<span>' + nm + '</span>' + (t.classList.contains('on') ? '<i class="on"></i>' : '')); b.type = 'button';
+        b.addEventListener('click', function () { closeSheet(); t.click(); }); sc.appendChild(b);
+      });
+      var add = $('#x8tabs .x8add'); if (add) { var b = h('button', 'akp-mi', '<span>＋ New project window</span>'); b.type = 'button'; b.addEventListener('click', function () { closeSheet(); add.click(); }); sc.appendChild(b); }
+    }, 'left');
+  }
+  var flags = { lock: false, multi: false };
+  try { flags.lock = localStorage.getItem('aakar.touch.lock') === '1'; } catch (e) { /* ignore */ }
+  function setFlag(k, v) {
+    flags[k] = v;
+    if (k === 'multi') window.__aakMulti = v;
+    if (k === 'lock') { try { localStorage.setItem('aakar.touch.lock', v ? '1' : '0'); } catch (e) { /* ignore */ } }
+    var b = $('#aktFab [data-k="' + k + '"]'); if (b) b.classList.toggle('on', v);
+    if (window.PRISM && window.PRISM.toast) try { window.PRISM.toast(k === 'lock' ? (v ? 'Navigation lock on: one finger orbits, taps do nothing' : 'Navigation lock off') : (v ? 'Multi-select on: each tap adds to the selection' : 'Multi-select off')); } catch (e) { /* ignore */ }
+  }
+  // navigation lock: a finger tap on the 3D view does not select (the pen still does)
+  (function () {
+    var d = null;
+    window.addEventListener('pointerdown', function (e) { if (flags.lock && mode() === 'touch' && e.pointerType === 'touch' && e.isTrusted && e.target === $('#cv')) d = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false }; }, true);
+    window.addEventListener('pointermove', function (e) { if (d && e.pointerId === d.id && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10) d.moved = true; }, true);
+    window.addEventListener('pointerup', function (e) {
+      if (!d || e.pointerId !== d.id) return; var g = d; d = null; if (g.moved) return;
+      e.stopImmediatePropagation();
+      $('#cv').dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: e.pointerId, pointerType: 'touch', button: -1, buttons: 0, clientX: e.clientX, clientY: e.clientY }));
+    }, true);
+  })();
+
+  function buildTouch() {
+    if ($('#aktTop')) return;
+    var top = h('div', '', ''); top.id = 'aktTop';
+    top.innerHTML =
+      '<button type="button" id="aktMenuBtn" class="akt-ib" aria-label="Menu">' + svg('menu', 22) + '</button>' +
+      '<button type="button" id="aktDoc"><span class="nm">Untitled</span>' + svg('chev', 14) + '</button>' +
+      '<button type="button" id="aktWs"><span>Design</span>' + svg('chev', 14) + '</button>' +
+      '<div id="aktSub" role="tablist"></div><span class="akt-sp"></span>' +
+      '<button type="button" class="akt-ib" data-p="tb-undo" aria-label="Undo">' + svg('undo', 20) + '</button>' +
+      '<button type="button" class="akt-ib" data-p="tb-redo" aria-label="Redo">' + svg('redo', 20) + '</button>' +
+      '<button type="button" class="akt-ib" id="aktSearch" aria-label="Search commands">' + svg('search', 20) + '</button>' +
+      '<button type="button" class="akt-ib" id="aktFocus" aria-label="Focus: hide the tools">' + svg('focus', 20) + '</button>';
+    body.appendChild(top);
+    $('#aktMenuBtn').addEventListener('click', drawer);
+    $('#aktDoc').addEventListener('click', docs);
+    $('#aktWs').addEventListener('click', function () {
+      openSheet('Workspace', function (sc) { $$('#wsPills button[data-ws]').forEach(function (b) { var c = h('button', 'akp-mi', '<span>' + b.textContent.trim() + '</span>' + (b.classList.contains('on') ? '<i class="on"></i>' : '')); c.type = 'button'; c.addEventListener('click', function () { closeSheet(); press(b); }); sc.appendChild(c); }); }, 'left');
+    });
+    $$('#aktTop [data-p]').forEach(function (b) { b.addEventListener('click', function () { press(b.dataset.p); }); });
+    $('#aktSearch').addEventListener('click', function () { var t = x855(/^Search/)(); if (t) press(t, $('#aktSearch')); });
+    $('#aktFocus').addEventListener('click', function () { body.classList.toggle('akt-focus'); setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 30); });
+
+    var rail = h('nav', '', ''); rail.id = 'aktRail'; rail.setAttribute('aria-label', 'Tools'); body.appendChild(rail);
+    var subP = h('div', '', ''); subP.id = 'aktSubP'; body.appendChild(subP);   // phone: workspace + sub-tabs above the bottom bar
+
+    var fab = h('div', '', ''); fab.id = 'aktFab';
+    fab.innerHTML =
+      '<button type="button" class="akt-fb" data-k="multi" aria-label="Multi-select">' + svg('multi', 20) + '<span>Multi</span></button>' +
+      '<button type="button" class="akt-fb" data-k="lock" aria-label="Navigation lock">' + svg('lock', 20) + '<span>Lock</span></button>' +
+      '<button type="button" class="akt-fb" data-v="fit" aria-label="Fit all">' + svg('fit', 20) + '<span>Fit</span></button>' +
+      '<button type="button" class="akt-fb" data-v="home" aria-label="Home view">' + svg('home', 20) + '<span>Home</span></button>';
+    var left = h('div', '', ''); left.id = 'aktFabL';
+    left.innerHTML =
+      '<button type="button" class="akt-fb" data-s="tree" aria-label="Browser">' + svg('tree', 20) + '<span>Browser</span></button>' +
+      '<button type="button" class="akt-fb" data-s="hist" aria-label="History timeline">' + svg('hist', 20) + '<span>History</span></button>' +
+      '<button type="button" class="akt-fb" data-s="props" aria-label="Properties">' + svg('props', 20) + '<span>Properties</span></button>';
+    var vp = $('#viewport'); (vp || body).appendChild(fab); (vp || body).appendChild(left);
+    $$('[data-k]', fab).forEach(function (b) { b.addEventListener('click', function () { setFlag(b.dataset.k, !flags[b.dataset.k]); }); });
+    $('[data-v="fit"]', fab).addEventListener('click', function () { var t = vb(/^Fit all/)(); if (t) press(t); });
+    $('[data-v="home"]', fab).addEventListener('click', function () { var t = vb(/^Home/)(); if (t) press(t); });
+    $('[data-s="tree"]', left).addEventListener('click', function () { panel('left'); });
+    $('[data-s="props"]', left).addEventListener('click', function () { panel('right'); });
+    $('[data-s="hist"]', left).addEventListener('click', function () { var on = toggleTimeline(); this.classList.toggle('on', on); });
+    if (flags.lock) setFlag('lock', true);
+    // tapping the model closes an open sheet panel on a phone, so the model is never trapped behind it
+    window.addEventListener('pointerdown', function (e) { if (mode() === 'touch' && body.classList.contains('akt-phone') && e.target === $('#cv')) { body.classList.remove('akt-lo', 'akt-ro'); syncFab(); } }, true);
+  }
+  function panel(side) {
+    var cls = side === 'left' ? 'akt-lo' : 'akt-ro', other = side === 'left' ? 'akt-ro' : 'akt-lo';
+    var on = !body.classList.contains(cls); body.classList.toggle(cls, on);
+    if (on && body.classList.contains('akt-phone')) body.classList.remove(other);
+    syncFab(); setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 30);
+  }
+  function syncFab() {
+    var a = $('#aktFabL [data-s="tree"]'), b = $('#aktFabL [data-s="props"]'), c = $('#aktFabL [data-s="hist"]');
+    if (a) a.classList.toggle('on', body.classList.contains('akt-lo'));
+    if (b) b.classList.toggle('on', body.classList.contains('akt-ro'));
+    if (c) c.classList.toggle('on', body.classList.contains('x81-tl'));
+  }
+
+  // tool rail: a mirror of the ribbon groups of the current workspace + sub-tab
+  var railSig = '';
+  function renderRail() {
+    var rail = $('#aktRail'); if (!rail) return;
+    var shown = function (el) { return getComputedStyle(el).display !== 'none' && !el.hidden; };   // the ribbon's own hiding (folded groups, menus)
+    var groups = $$('#toolbar .grp').filter(shown).map(function (g) {
+      var lab = ($('.glabel', g) || {}).textContent || '';
+      var btns = $$('.gbody > .tbtn', g).filter(function (b) { return b.id && shown(b); });
+      return { lab: lab.trim(), btns: btns };
+    }).filter(function (g) { return g.btns.length; });
+    var sig = groups.map(function (g) { return g.lab + ':' + g.btns.map(function (b) { return b.id + (b.classList.contains('on') ? '*' : ''); }).join(','); }).join('|');
+    if (sig === railSig) return; railSig = sig;
+    rail.innerHTML = '';
+    groups.forEach(function (g) {
+      rail.appendChild(h('div', 'akt-gl', g.lab));
+      g.btns.forEach(function (src) {
+        var label = (($('span', src) || {}).textContent || src.title || '').trim(), more = /▾\s*$/.test(label);
+        var b = h('button', 'akt-tb' + (src.classList.contains('on') ? ' on' : ''));
+        b.type = 'button'; b.title = src.title || label; b.dataset.src = src.id;
+        var ic = $('svg', src); b.innerHTML = (ic ? ic.outerHTML : '') + '<span>' + label.replace(/\s*▾\s*$/, '') + (more ? ' <i>▾</i>' : '') + '</span>';
+        b.addEventListener('click', function () { press(src, b); });
+        rail.appendChild(b);
+      });
+    });
+  }
+  function renderTop() {
+    var on = $('#wsPills button.on'), ws = $('#aktWs span'); if (ws && on) ws.textContent = on.textContent.trim();
+    var nm = $('#x8tabs .x8t.on .nm'), d = $('#aktDoc .nm'); if (d && nm) d.textContent = nm.textContent.trim();
+    var subs = $$('#wsCtx .s button[data-sub]');
+    var sig = subs.map(function (b) { return b.dataset.sub + (b.classList.contains('on') ? '*' : ''); }).join(',') + '|' + (on ? on.dataset.ws : '');
+    [$('#aktSub'), $('#aktSubP')].forEach(function (box, i) {
+      if (!box || box.dataset.sig === sig) return; box.dataset.sig = sig; box.innerHTML = '';
+      if (i === 1) { var w = h('button', 'akt-chip ws', (on ? on.textContent.trim() : 'Design') + ' ▾'); w.type = 'button'; w.addEventListener('click', function () { $('#aktWs').click(); }); box.appendChild(w); }
+      subs.forEach(function (b) { var c = h('button', 'akt-chip' + (b.classList.contains('on') ? ' on' : ''), b.textContent.trim()); c.type = 'button'; c.setAttribute('role', 'tab'); c.addEventListener('click', function () { press(b); }); box.appendChild(c); });
+    });
+  }
+
+  /* ---------- keeping in step with the app ---------- */
+  var pend = 0;
+  function sync() {
+    pend = 0;
+    var m = mode();
+    body.classList.toggle('akp', m === 'simple');
+    if (m === 'simple') buildSimple();
+    if (m === 'touch') {
+      buildTouch(); renderTop(); renderRail(); syncFab();
+      var phone = innerWidth < 700;                       // portrait phone: bottom bar; landscape phone keeps the side rail
+      body.classList.toggle('akt-short', !phone && innerHeight < 520);
+      if (body.classList.contains('akt-phone') !== phone) { body.classList.toggle('akt-phone', phone); railSig = ''; renderRail(); setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 30); }
+      if (window.scrollX || window.scrollY) window.scrollTo(0, 0);          // a page panned by a focus jump snaps back
+      var skt = !!(window.PRISM && window.PRISM.st && window.PRISM.st.sketching);
+      if (body.classList.contains('akt-sk') !== skt) { body.classList.toggle('akt-sk', skt); setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 30); }
+    }
+  }
+  var later = function () { if (!pend) pend = requestAnimationFrame(sync); };
+  function start() {
+    new MutationObserver(later).observe(body, { attributes: true, attributeFilter: ['class'] });
+    var top = $('#top'); if (top) new MutationObserver(later).observe(top, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    window.addEventListener('resize', later);
+    setInterval(later, 1000);
+    sync();
+  }
+  if (document.readyState === 'complete') setTimeout(start, 0); else window.addEventListener('load', function () { setTimeout(start, 0); });
+  window.AAKAR_SHELL = { press: press, menus: MENUS, flags: flags, setFlag: setFlag, panel: panel };
+})();
+</script>
+<script id="akp-mtable">
+/* Aakar · Measurements table
+ *
+ * Measure once, use anywhere. Each measurement is a named row (Wall_A = 3 050 mm, as measured: 10' 0-1/8") stored in the
+ * project as a parameter (doc.settings.params, tagged "meas"), so it is saved with the file, shows in Analyse ▸ Parameters
+ * and can be used by name:
+ *   - Record: with the table recording, each tape reading becomes the next row (or replaces the row being re-measured);
+ *   - in a tool card's length field type the name (Wall_A): the value goes in and the new feature stays linked to it;
+ *     change the measurement later (re-measure or edit) and the model rebuilds;
+ *   - Use: puts a row's value into the open card's outlined field, or into the sketch (draws / dimensions like a reading);
+ *   - Dimensions panel (after a sketch is finished): =Wall_A links a sketch dimension, as for any parameter.
+ */
+(function () {
+  'use strict';
+  if (window.AAKAR_MTABLE) return;
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var P = function () { return window.PRISM; };
+  var U = function () { return window.AakarU; };
+  var toast = function (m, bad) { try { P().toast(m, !!bad); } catch (e) { /* ignore */ } };
+  var esc = function (t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var fmt = function (mm) { var u = U(); try { return u ? u.fmt(mm) : String(+mm.toFixed(3)); } catch (e) { return String(+mm.toFixed(3)); } };
+  var sym = function () { var u = U(); try { return u && u.sym ? u.sym() : 'mm'; } catch (e) { return 'mm'; } };
+  var cfg = { record: false, log: false, next: 'M1' };
+  try { var sv = JSON.parse(localStorage.getItem('aakar.mtable') || '{}'); cfg.log = !!sv.log; if (sv.next) cfg.next = sv.next; } catch (e) { /* ignore */ }
+  function save() { try { localStorage.setItem('aakar.mtable', JSON.stringify({ log: cfg.log, next: cfg.next })); } catch (e) { /* ignore */ } }
+
+  /* ---- the rows: parameters of the open project tagged as measurements ---- */
+  function params() { var st = P() && P().st; if (!st || !st.doc) return []; st.doc.settings = st.doc.settings || {}; st.doc.settings.params = st.doc.settings.params || []; return st.doc.settings.params; }
+  var rows = function () { return params().filter(function (q) { return q && q.meas; }); };
+  var find = function (name) { var n = String(name || '').trim().replace(/^=/, '').trim(); return n ? params().filter(function (q) { return q.meas && q.name === n; })[0] || null : null; };
+  var valOf = function (q) { var v = parseFloat(q.expr); return isFinite(v) ? v : NaN; };
+  function cleanName(s) { var n = String(s || '').trim().replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, ''); if (!n) return ''; if (/^\d/.test(n)) n = 'M' + n; return n; }
+  function taken(n) { return params().some(function (q) { return q.name === n; }); }
+  function bump(n) {                                   // M1 -> M2, Wall_A -> Wall_B, Wall_Z -> Wall_AA, Room -> Room_2
+    var m = /^(.*?)(\d+)$/.exec(n); if (m) return m[1] + (+m[2] + 1);
+    m = /^(.*_)([A-Z]+)$/.exec(n);
+    if (m) { var s = m[2].split(''), i = s.length - 1; while (i >= 0 && s[i] === 'Z') { s[i] = 'A'; i--; } if (i < 0) s.unshift('A'); else s[i] = String.fromCharCode(s[i].charCodeAt(0) + 1); return m[1] + s.join(''); }
+    return n + '_2';
+  }
+  function freeName(n) { n = cleanName(n) || 'M1'; var g = 0; while (taken(n) && g++ < 500) n = bump(n); return n; }
+  function usersOf(name) {
+    var st = P() && P().st, re = new RegExp('\\b' + name + '\\b'), out = [];
+    if (st && st.doc) st.doc.features.forEach(function (f) { var ex = f.params && f.params.__exprs; if (ex && Object.keys(ex).some(function (k) { return re.test(ex[k]); })) out.push(f.name); });
+    params().forEach(function (q) { if (q.name !== name && re.test(q.expr)) out.push('= ' + q.name); });
+    return out;
+  }
+  function rebuildIfUsed(name) { if (usersOf(name).length) { try { P().regenerate(); } catch (e) { console.error(e); } } }
+
+  var armed = null;      // name of the row the next reading replaces
+  function add(text, mm, name) {
+    try { P().pushUndo(); } catch (e) { /* ignore */ }
+    var n = freeName(name || cfg.next), q = { name: n, expr: String(+mm.toFixed(6)), meas: { raw: String(text), t: new Date().toISOString() } };
+    params().push(q); cfg.next = freeName(bump(n)); save();
+    toast(n + ' = ' + fmt(mm) + ' ' + sym() + ' saved in the table'); render(); return q;
+  }
+  function setVal(q, mm, raw) {
+    try { P().pushUndo(); } catch (e) { /* ignore */ }
+    q.expr = String(+mm.toFixed(6)); q.meas = q.meas || {}; if (raw != null) q.meas.raw = String(raw); q.meas.t = new Date().toISOString();
+    rebuildIfUsed(q.name); render();
+  }
+  // called by the measuring layer before a reading goes to a card or sketch: true = the table took it
+  function take(text, mm) {
+    if (!isFinite(mm)) return false;
+    if (armed) { var q = find(armed); armed = null; if (q) { setVal(q, mm, text); toast(q.name + ' re-measured: ' + fmt(mm) + ' ' + sym()); return true; } }
+    if (cfg.record) { add(text, mm); return true; }
+    if (cfg.log) add(text, mm);       // keep a copy, and let the reading go on to the card / sketch
+    return false;
+  }
+
+  /* ---- names typed into length fields: the value goes in; in a tool card the new feature stays linked ---- */
+  var links = {}, featsBefore = null;          // field name -> measurement name, for the card being filled
+  var isLen = function (el) { return !!el && el.tagName === 'INPUT' && ((el.dataset && el.dataset.len === '1') || !!(el.closest && el.closest('#sketcher'))) && !el.closest('#akmTable'); };
+  var card = function () { var m = document.getElementById('modal'); if (!m || m.classList.contains('hidden') || getComputedStyle(m).display === 'none') return null; var d = m.querySelector('.dlg'); return d && d.offsetWidth ? d : null; };
+  function resolveIn(el) {
+    var v = el.value.trim(), q = /^=?\s*[A-Za-z_]\w*$/.test(v) ? find(v) : null; if (!q) return false;
+    var mm = valOf(q); if (!isFinite(mm)) return false;
+    var u = U(); el.value = (window.AAKAR_MEASURE && window.AAKAR_MEASURE.shown ? window.AAKAR_MEASURE.shown(mm) : String(+(+(u && u.toDisp ? u.toDisp(mm) : mm)).toFixed(8)));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    var d = card(); if (d && d.contains(el) && el.name) {
+      links[el.name] = q.name; el.title = '= ' + q.name + ' (linked to the measurement)'; el.classList.add('akt-linked');
+      if (window.AAKAR_MEASURE && window.AAKAR_MEASURE.after) window.AAKAR_MEASURE.after(el);   // the next value goes to the next field
+    }
+    toast(q.name + ' → ' + fmt(mm) + ' ' + sym()); return true;
+  }
+  window.addEventListener('keydown', function (e) { if ((e.key === 'Enter' || e.key === 'Tab') && isLen(e.target)) resolveIn(e.target); }, true);
+  // leaving a card field also takes the name (sketch boxes only on Enter: their names are not always lengths)
+  window.addEventListener('focusout', function (e) { var el = e.target; if (isLen(el) && el.dataset && el.dataset.len === '1' && resolveIn(el)) el.dispatchEvent(new Event('change', { bubbles: true })); }, true);
+  // a value typed by hand over a linked field unlinks it
+  window.addEventListener('input', function (e) { var el = e.target; if (e.isTrusted && el && el.name && links[el.name] && card() && card().contains(el)) { delete links[el.name]; el.classList.remove('akt-linked'); el.title = ''; } }, true);
+  // card opened / closed: after the card made a feature, link its values to the measurements used
+  var wasOpen = false;
+  setInterval(function () {
+    var open = !!card(), st = P() && P().st;
+    if (open && !wasOpen) { links = {}; featsBefore = st && st.doc ? st.doc.features.map(function (f) { return f.id; }) : null; }
+    if (!open && wasOpen) {
+      var L = links, before = featsBefore; links = {}; featsBefore = null;
+      if (Object.keys(L).length && st && st.doc && before) setTimeout(function () {
+        var nf = st.doc.features.filter(function (f) { return before.indexOf(f.id) < 0; }).pop(); if (!nf || !nf.params) return;
+        var done = [];
+        Object.keys(L).forEach(function (k) { if (typeof nf.params[k] === 'number') { nf.params.__exprs = nf.params.__exprs || {}; nf.params.__exprs[k] = L[k]; done.push(k + ' = ' + L[k]); } });
+        if (done.length) { try { P().refreshPanels(); } catch (e0) { /* ignore */ } toast(nf.name + ': ' + done.join(', ') + ' (linked)'); render(); }
+      }, 350);
+    }
+    wasOpen = open;
+  }, 250);
+
+  /* ---- Use: a row's value into the open card or the sketch ---- */
+  function use(q) {
+    var mm = valOf(q), M = window.AAKAR_MEASURE; if (!isFinite(mm)) return;
+    var d = card();
+    if (d) {
+      var t = $('input.akm-target', d) || Array.prototype.filter.call(d.querySelectorAll('input'), function (i) { return i.dataset && i.dataset.len === '1' && i.offsetWidth; })[0];
+      if (!t) { toast('This card has no length field', true); return; }
+      var u = U(); t.value = (window.AAKAR_MEASURE && window.AAKAR_MEASURE.shown ? window.AAKAR_MEASURE.shown(mm) : String(+(+(u && u.toDisp ? u.toDisp(mm) : mm)).toFixed(8))); t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new Event('change', { bubbles: true }));
+      if (t.name) { links[t.name] = q.name; t.classList.add('akt-linked'); t.title = '= ' + q.name + ' (linked to the measurement)'; }
+      t.classList.remove('akm-flash'); void t.offsetWidth; t.classList.add('akm-flash');
+      if (window.AAKAR_MEASURE && window.AAKAR_MEASURE.after) window.AAKAR_MEASURE.after(t);    // on to the next length field, as after a reading
+      toast(q.name + ' → ' + (t.name || 'field')); return;
+    }
+    var sk = window.AAKAR_SKMEASURE; if (sk && sk.active && sk.active()) { sk.reading(mm); return; }
+    toast('Open a tool card (Box, Extrude…) or a sketch, then press Use', true);
+  }
+
+  /* ---- the panel ---- */
+  var pane = null;
+  function csv(sep) {
+    sep = sep || ',';
+    var u = window.AakarU, sym = (u && u.sym) ? u.sym() : 'mm';
+    var cell = function (v) { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v) && !/^[+\-]?\d/.test(v)) v = "'" + v; return /[",\t\n;]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var lines = [['Name', 'Value (' + sym + ')', 'As measured', 'When', 'Used in'].map(cell).join(sep)];
+    rows().forEach(function (q) { lines.push([q.name, q.expr, (q.meas && q.meas.raw) || '', (q.meas && q.meas.t) || '', usersOf(q.name).join('; ')].map(cell).join(sep)); });
+    return lines.join('\n');
+  }
+  function download() {
+    var b = new Blob([csv()], { type: 'text/csv' }), a = document.createElement('a'), nm = ((P() && P().st && P().st.doc && P().st.doc.name) || 'measurements').replace(/[^\w.-]+/g, '_');
+    a.href = URL.createObjectURL(b); a.download = nm + '-measurements.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  function render() {
+    if (!pane) return;
+    var R = rows(), when = function (t) { try { var d = new Date(t); return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
+    $('[data-rec]', pane).classList.toggle('on', cfg.record);
+    $('[data-log]', pane).classList.toggle('on', cfg.log);
+    var nx = $('[data-next]', pane); if (document.activeElement !== nx) nx.value = cfg.next;
+    $('[data-st]', pane).textContent = armed ? 'Next reading replaces ' + armed :
+      cfg.record ? 'Recording · next reading → ' + freeName(cfg.next) : 'Not recording · readings go to the open card or sketch';
+    $('[data-st]', pane).className = 'akmt-st' + (armed || cfg.record ? ' rec' : '');
+    $('[data-n]', pane).textContent = R.length ? R.length + (R.length === 1 ? ' measurement' : ' measurements') : '';
+    var tb = $('tbody', pane);
+    tb.innerHTML = R.length ? R.map(function (q, i) {
+      var mm = valOf(q), us = usersOf(q.name);
+      return '<tr data-i="' + i + '"' + (armed === q.name ? ' class="armed"' : '') + '><td><input type="text" data-f="name" value="' + esc(q.name) + '" aria-label="Name"></td>' +
+        '<td><input type="text" data-f="val" value="' + esc(isFinite(mm) ? fmt(mm) : q.expr) + '" aria-label="Value in ' + esc(sym()) + '"></td>' +
+        '<td class="raw">' + esc((q.meas && q.meas.raw) || '') + '<small>' + esc(q.meas && q.meas.t ? when(q.meas.t) : '') + '</small></td>' +
+        '<td class="us">' + (us.length ? esc(us.join(', ')) : '<span>—</span>') + '</td>' +
+        '<td class="ac"><button type="button" data-a="use">Use</button><button type="button" data-a="re" title="Re-measure: the next reading replaces this value" aria-label="Re-measure ' + esc(q.name) + '">⟳</button><button type="button" data-a="del" aria-label="Delete ' + esc(q.name) + '">✕</button></td></tr>';
+    }).join('') : '<tr><td colspan="5" class="empty">No measurements yet. Turn on Record and take readings with the tape, or press ＋ to type one.</td></tr>';
+    $('[data-u]', pane).textContent = 'Value (' + sym() + ')';
+  }
+  function open() {
+    if (pane) { pane.remove(); pane = null; armed = null; return; }
+    pane = document.createElement('div'); pane.id = 'akmTable'; pane.setAttribute('role', 'dialog'); pane.setAttribute('aria-label', 'Measurements');
+    pane.innerHTML =
+      '<header><b>Measurements</b><span data-n></span><button type="button" data-x aria-label="Close">×</button></header>' +
+      '<div class="akmt-bar"><button type="button" class="akmt-rec" data-rec><i></i>Record</button>' +
+      '<label>Next name <input type="text" data-next spellcheck="false" autocomplete="off"></label>' +
+      '<button type="button" data-add title="Add a measurement by typing it">＋</button><button type="button" data-csv>Export CSV</button><button type="button" data-copy>Copy</button></div>' +
+      '<div data-st class="akmt-st"></div>' +
+      '<div class="akmt-sc"><table><thead><tr><th>Name</th><th data-u>Value</th><th>As measured</th><th>Used in</th><th></th></tr></thead><tbody></tbody></table></div>' +
+      '<button type="button" class="akmt-row" data-log><span>Also keep the readings that go into cards and sketches</span><i></i></button>' +
+      '<p class="akmt-h">Use a measurement anywhere: type its name in a length field of a tool (Box, Extrude…), e.g. <code>Wall_A</code>. The part stays linked: re-measure or edit the value here and it rebuilds. In the Dimensions panel, <code>=Wall_A</code> links a sketch dimension. The table is saved with the project.</p>';
+    document.body.appendChild(pane);
+    $('[data-x]', pane).onclick = open;
+    $('[data-rec]', pane).onclick = function () { cfg.record = !cfg.record; armed = null; render(); toast(cfg.record ? 'Recording: each reading is saved in the table' : 'Recording off'); };
+    $('[data-log]', pane).onclick = function () { cfg.log = !cfg.log; save(); render(); };
+    var nx = $('[data-next]', pane);
+    nx.addEventListener('change', function () { cfg.next = cleanName(nx.value) || 'M1'; save(); render(); });
+    nx.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); nx.blur(); } });
+    $('[data-add]', pane).onclick = function () {
+      var v = window.prompt('Measurement for ' + freeName(cfg.next) + ' (as on the tape, e.g. 12 3/16" or 309.6 mm):'); if (!v) return;
+      var mm = window.AAKAR_MEASURE ? window.AAKAR_MEASURE.parse(v) : (U() ? U().parseNum(v) : parseFloat(v));
+      if (!isFinite(mm)) { toast('Could not read “' + v + '”', true); return; } add(v, mm);
+    };
+    $('[data-csv]', pane).onclick = download;
+    $('[data-copy]', pane).onclick = function () { var t = csv('\t'); try { navigator.clipboard.writeText(t).then(function () { toast('Table copied'); }, function () { toast('Copy is not allowed here: use Export CSV', true); }); } catch (e) { toast('Copy is not allowed here: use Export CSV', true); } };
+    var tb = $('tbody', pane);
+    tb.addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return; var tr = b.closest('tr'), q = rows()[+tr.dataset.i]; if (!q) return;
+      if (b.dataset.a === 'use') use(q);
+      if (b.dataset.a === 're') { armed = armed === q.name ? null : q.name; render(); if (armed) toast('Take the reading for ' + q.name); }
+      if (b.dataset.a === 'del') {
+        var us = usersOf(q.name); if (us.length && !window.confirm(q.name + ' is used by ' + us.join(', ') + '. Delete it anyway? (Those values stay as they are.)')) return;
+        try { P().pushUndo(); } catch (e0) { /* ignore */ }
+        // values linked to it keep their number and are unlinked (no dangling names)
+        P().st.doc.features.forEach(function (f) { var ex = f.params && f.params.__exprs; if (ex) Object.keys(ex).forEach(function (k2) { if (String(ex[k2]).trim() === q.name) delete ex[k2]; }); });
+        var L = params(), k = L.indexOf(q); if (k >= 0) L.splice(k, 1); render();
+      }
+    });
+    tb.addEventListener('change', function (e) {
+      var inp = e.target, tr = inp.closest('tr'), q = rows()[+tr.dataset.i]; if (!q) return;
+      if (inp.dataset.f === 'name') {
+        var n = cleanName(inp.value); if (!n || n === q.name) { render(); return; } if (taken(n)) { toast(n + ' is already used', true); render(); return; }
+        try { P().pushUndo(); } catch (e0) { /* ignore */ }
+        var re = new RegExp('\\b' + q.name + '\\b', 'g'), st = P().st;
+        st.doc.features.forEach(function (f) { var ex = f.params && f.params.__exprs; if (ex) Object.keys(ex).forEach(function (k) { ex[k] = ex[k].replace(re, n); }); });
+        params().forEach(function (p) { if (p !== q) p.expr = String(p.expr).replace(re, n); });
+        q.name = n; render();
+      }
+      if (inp.dataset.f === 'val') {
+        var mm = window.AAKAR_MEASURE ? window.AAKAR_MEASURE.parse(inp.value) : NaN;
+        if (!isFinite(mm) || !(mm > 0)) { toast('Not a length: ' + inp.value, true); render(); return; }
+        setVal(q, mm, inp.value.trim());
+      }
+    });
+    tb.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); e.target.blur(); } });
+    render();
+  }
+  // the project changed (opened, undo): redraw the table
+  var sig = '';
+  setInterval(function () { if (!pane) return; var s = JSON.stringify(rows().map(function (q) { return [q.name, q.expr]; })) + (P() && P().st && P().st.doc ? P().st.doc.features.length : 0); if (s !== sig) { sig = s; if (!pane.contains(document.activeElement)) render(); } }, 700);
+
+  var css = document.createElement('style');
+  css.textContent =
+    '#akmTable{position:fixed;left:16px;top:120px;z-index:2147482400;width:min(640px,calc(100vw - 32px));max-height:calc(100vh - 150px);display:flex;flex-direction:column;box-sizing:border-box;padding:0 14px 12px;' +
+    'background:var(--s-panel,#1F2227);color:var(--s-text,#E4E7EB);border:1px solid var(--s-border,#30353C);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.45);font:13px/1.4 Inter,"Segoe UI",system-ui,sans-serif}' +
+    '#akmTable header{flex:none;display:flex;align-items:center;gap:10px;height:46px;font-size:14px}#akmTable header span{color:var(--s-text3,#8C95A0);font-size:12px;flex:1}' +
+    '#akmTable header button{width:36px;height:36px;border:0;background:none;color:inherit;font-size:22px;cursor:pointer}' +
+    '#akmTable .akmt-bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-bottom:8px}' +
+    '#akmTable .akmt-bar button,#akmTable td.ac button{min-height:34px;padding:0 12px;border:1px solid var(--s-border,#30353C);border-radius:8px;background:var(--s-panel2,#272B31);color:inherit;font:inherit;cursor:pointer}' +
+    '#akmTable .akmt-rec{display:inline-flex;align-items:center;gap:8px;font-weight:600!important}#akmTable .akmt-rec i{width:10px;height:10px;border-radius:50%;background:#6B7280}' +
+    '#akmTable .akmt-rec.on{background:rgba(239,68,68,.16)!important;border-color:#EF4444!important;color:#FCA5A5}#akmTable .akmt-rec.on i{background:#EF4444;animation:akmtP 1.2s infinite}@keyframes akmtP{50%{opacity:.35}}' +
+    '#akmTable .akmt-bar label{display:flex;align-items:center;gap:6px;color:var(--s-text3,#8C95A0)}' +
+    '#akmTable input{height:34px;box-sizing:border-box;padding:0 8px;border:1px solid var(--s-border,#30353C);border-radius:7px;background:var(--s-panel2,#272B31);color:inherit;font:13px "JetBrains Mono",ui-monospace,monospace;min-width:0}' +
+    '#akmTable .akmt-bar input{width:110px}' +
+    '#akmTable .akmt-st{flex:none;padding:6px 10px;margin-bottom:8px;border-radius:7px;background:var(--s-panel2,#272B31);color:var(--s-text2,#A9B1BB);font-size:12px}#akmTable .akmt-st.rec{background:rgba(239,68,68,.12);color:#FCA5A5}' +
+    '#akmTable .akmt-sc{flex:1;min-height:0;overflow:auto;border:1px solid var(--s-border,#30353C);border-radius:8px}' +
+    '#akmTable table{width:100%;border-collapse:collapse;table-layout:fixed}#akmTable th{position:sticky;top:0;background:var(--s-panel,#1F2227);text-align:left;font:500 11px Inter,system-ui,sans-serif;letter-spacing:.3px;text-transform:uppercase;color:var(--s-text3,#8C95A0);padding:7px 6px;border-bottom:1px solid var(--s-border,#30353C)}' +
+    '#akmTable th:nth-child(1){width:24%}#akmTable th:nth-child(2){width:18%}#akmTable th:nth-child(3){width:21%}#akmTable th:nth-child(4){width:15%}#akmTable th:nth-child(5){width:22%}' +
+    '#akmTable td{padding:4px 6px;border-bottom:1px solid var(--s-border,#30353C);vertical-align:middle}#akmTable td input{width:100%}' +
+    '#akmTable td.raw{font:12px "JetBrains Mono",ui-monospace,monospace;color:var(--s-text2,#A9B1BB);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#akmTable td.raw small{display:block;font:11px Inter,system-ui,sans-serif;color:var(--s-text3,#8C95A0)}' +
+    '#akmTable td.us{font-size:12px;color:var(--s-text2,#A9B1BB);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#akmTable td.us span{color:var(--s-text3,#8C95A0)}' +
+    '#akmTable td.ac{white-space:nowrap;text-align:right}#akmTable td.ac button{padding:0 9px;margin-left:3px}#akmTable td.ac button[data-a=use]{border-color:var(--s-acc,#3B82F6);color:var(--s-acc,#3B82F6)}' +
+    '#akmTable tr.armed td{background:rgba(245,158,11,.14)}#akmTable tr.armed td.ac button[data-a=re]{background:#F59E0B;border-color:#F59E0B;color:#1A1205}' +
+    '#akmTable td.empty{padding:18px 10px;color:var(--s-text3,#8C95A0);text-align:center}' +
+    '#akmTable .akmt-row{flex:none;display:flex;justify-content:space-between;align-items:center;width:100%;min-height:40px;margin-top:6px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}' +
+    '#akmTable .akmt-row i{flex:none;position:relative;width:34px;height:20px;border-radius:10px;background:var(--s-border,#30353C)}#akmTable .akmt-row i::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}' +
+    '#akmTable .akmt-row.on i{background:var(--s-acc,#3B82F6)}#akmTable .akmt-row.on i::after{left:16px}' +
+    '#akmTable .akmt-h{flex:none;margin:6px 0 0;color:var(--s-text3,#8C95A0);font-size:12px}#akmTable code{font:12px "JetBrains Mono",ui-monospace,monospace;color:var(--s-text2,#A9B1BB)}' +
+    'input.akt-linked{color:#7fd0ff!important}' +
+    'body.akt-phone #akmTable{left:0;right:0;top:auto;bottom:0;width:auto;max-height:78vh;border-radius:16px 16px 0 0}' +
+    'body.akt-phone #akmTable th:nth-child(3),body.akt-phone #akmTable td.raw,body.akt-phone #akmTable th:nth-child(4),body.akt-phone #akmTable td.us{display:none}' +
+    'body.akt-phone #akmTable th:nth-child(1){width:36%}body.akt-phone #akmTable th:nth-child(2){width:28%}body.akt-phone #akmTable th:nth-child(5){width:36%}';
+  document.head.appendChild(css);
+
+  window.AAKAR_MTABLE = { open: open, take: take, add: add, use: use, rows: rows, find: find, csv: csv, cfg: cfg,
+    get armed() { return armed; }, set record(v) { cfg.record = !!v; render(); }, get record() { return cfg.record; } };
+})();
+</script>
+<!--AAKAR-AKP-END-->
 </body>
 </html>
