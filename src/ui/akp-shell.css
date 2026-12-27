@@ -1,0 +1,169 @@
+/* Aakar · interface shell styles (Simple desktop refinements + Touch skin). Uses the Simple skin's --s-* tokens. */
+
+/* ===== shared: menus, drop-downs ===== */
+.akp-dd{position:fixed;z-index:2147483001;min-width:230px;max-height:calc(100vh - 60px);overflow:auto;background:var(--s-panel,#1F2227);border:1px solid var(--s-border,#30353C);border-radius:8px;padding:4px;box-shadow:0 12px 30px rgba(0,0,0,.35);font:12.5px Inter,"Segoe UI",system-ui,sans-serif}
+.akp-mi{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:30px;padding:0 10px;border:0;background:none;color:var(--s-text,#E4E7EB);text-align:left;border-radius:5px;font:inherit;cursor:pointer}
+.akp-mi:hover,.akp-mi:focus-visible{background:var(--s-hover,#2B3038);outline:none}
+.akp-mi i{flex:none;position:relative;width:30px;height:18px;border-radius:9px;background:var(--s-border,#30353C)}
+.akp-mi i::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
+.akp-mi i.on{background:var(--s-acc,#3B82F6)}.akp-mi i.on::after{left:14px}
+.akp-sep{height:1px;background:var(--s-border,#30353C);margin:4px 6px}
+.akp-ib{display:inline-flex;align-items:center;justify-content:center;width:30px;height:28px;border:0;border-radius:5px;background:transparent;color:var(--s-text2,#A9B1BB);cursor:pointer}
+.akp-ib:hover{background:var(--s-hover,#2B3038);color:var(--s-text,#E4E7EB)}
+
+/* ===== Simple (desktop) ===== */
+#akpMenus,#akpQuick,#akpSearch,#akpGear,#akpNav{display:none}
+body.akp #akpMenus{display:flex!important;align-items:center;margin-left:4px}
+body.akp #akpMenus button{height:28px;padding:0 9px;border:0;background:none;border-radius:5px;color:var(--s-text2);font:12px Inter,"Segoe UI",system-ui,sans-serif;cursor:pointer}
+body.akp #akpMenus button:hover,body.akp #akpMenus button.on{background:var(--s-hover);color:var(--s-text)}
+body.akp #akpQuick{display:flex!important;align-items:center;gap:1px;padding-left:6px;margin-left:4px;border-left:1px solid var(--s-border)}
+body.akp #akpSearch{display:flex!important;align-items:center;gap:8px;width:230px;height:28px;margin:0 8px 0 auto;padding:0 10px;border:1px solid var(--s-border);border-radius:6px;background:var(--s-panel2);color:var(--s-text3);font:12px Inter,system-ui,sans-serif;cursor:pointer}
+body.akp #akpSearch span{flex:1;text-align:left}
+body.akp #akpSearch kbd{font:11px "JetBrains Mono",ui-monospace,monospace;padding:1px 5px;border:1px solid var(--s-border);border-radius:4px;color:var(--s-text2)}
+body.akp #akpSearch:hover{border-color:var(--s-acc)}
+body.akp #akpGear{display:inline-flex!important;margin:0 2px}
+/* clutter that now lives in the menus */
+body.akp #x855bar,body.akp .x6bar,body.akp #akHome{display:none!important}
+/* still laid out (other modules place their buttons next to Preferences only while it is on screen), just not seen */
+body.akp #aakCalcBtn,body.akp #aakDsgBtn,body.akp #aakar-pref-safe-btn{position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;padding:0!important;margin:0!important;border:0!important;overflow:hidden!important;clip-path:inset(50%)!important;opacity:0!important;pointer-events:none!important}
+body.akp #tbEdit{display:none!important}
+body.akp #wsPills{flex:0 1 auto!important;margin-left:8px!important}
+/* ribbon: the first three tools of a group large, the rest in three small rows */
+body.akp #toolbar .gbody{display:grid!important;grid-template-rows:repeat(3,19px);grid-auto-flow:column;grid-auto-columns:max-content;column-gap:2px;row-gap:1px;align-content:start;justify-content:start}
+body.akp #toolbar .gbody>.tbtn{flex-direction:row!important;height:19px!important;min-width:0!important;padding:0 7px 0 5px!important;gap:6px!important;justify-content:flex-start!important;align-items:center!important}
+body.akp #toolbar .gbody>.tbtn svg{width:15px!important;height:15px!important;flex:none}
+body.akp #toolbar .gbody>.tbtn span{font-size:11px!important;white-space:nowrap}
+body.akp #toolbar .gbody>.tbtn:nth-child(-n+3){grid-row:1/span 3;flex-direction:column!important;height:59px!important;min-width:54px!important;padding:4px 4px 0!important;gap:4px!important;justify-content:flex-start!important}
+body.akp #toolbar .gbody>.tbtn:nth-child(-n+3) svg{width:24px!important;height:24px!important}
+body.akp #toolbar .grp{padding:1px 6px 0!important}
+body.akp #toolbar .ghead{height:15px!important}
+/* viewport: one navigation bar instead of the grid of small view buttons */
+body.akp #akpNav{display:flex!important;position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:21;align-items:center;gap:1px;padding:3px;border-radius:8px;background:var(--s-float);border:1px solid var(--s-border)}
+body.akp .akp-nsep{width:1px;height:18px;background:var(--s-border);margin:0 3px}
+body.akp:not(.akp-vb) #aakVC .vb{display:none!important}
+body.akp #nwLaunch{display:none!important}
+body.akp #uxCoach{bottom:58px!important}
+/* browser panel: quieter helpers */
+body.akp #fbulk .r1 .muted{display:none!important}
+body.akp #ak-foldbar button{height:24px;font-size:11px;background:transparent!important;border-color:var(--s-border)!important;color:var(--s-text2)!important}
+
+/* ===== Touch skin (Android tablet + phone) ===== */
+body.sk-touch.sk-simple{--akt-top:52px;--akt-rail:88px;--akt-bottom:0px;--akt-subp:0px;--akt-tl:0px;font-family:Inter,"Segoe UI",system-ui,sans-serif}
+body.sk-touch.sk-simple.akt-phone{--akt-top:48px;--akt-rail:0px;--akt-bottom:66px;--akt-subp:46px}
+body.sk-touch.sk-simple.x81-tl{--akt-tl:62px}
+body.sk-touch.sk-simple.akt-short{--akt-top:44px;--akt-rail:76px}
+body.sk-touch.sk-simple.akt-short .akt-tb{min-height:50px;padding:4px 2px}
+body.sk-touch.sk-simple.akt-short .akt-fb{width:44px;height:44px}
+body.sk-touch.sk-simple.akt-short .akt-fb span{display:none}
+body.sk-touch.sk-simple.akt-short #aktFab,body.sk-touch.sk-simple.akt-short #aktFabL{gap:6px;bottom:8px}
+body.sk-touch.sk-simple.akt-short #aakNavPill{top:auto!important;bottom:8px!important;right:64px!important}
+body.sk-touch.sk-simple.akt-short #uxCoach{display:none!important}
+body.sk-touch.sk-simple.akt-short #aakVC{transform:scale(.6)}
+body.sk-touch.sk-simple.akt-focus,body.sk-touch.sk-simple.akt-sk{--akt-rail:0px;--akt-bottom:0px;--akt-subp:0px}
+/* the classic chrome stays laid out off screen (modules look for visible buttons in it), the touch bars replace it */
+body.sk-touch.sk-simple #top{position:fixed!important;left:0!important;top:0!important;width:1280px!important;transform:translateY(-200%)!important;visibility:visible;pointer-events:none!important}
+body.sk-touch.sk-simple #status{display:none!important}
+/* the app never pans sideways: sheets parked off screen must not widen the page */
+html:has(body.sk-touch),body.sk-touch.sk-simple{overflow:hidden!important;overscroll-behavior:none}
+body.sk-touch.sk-simple #main{overflow:clip!important}
+body.sk-touch.sk-simple #main{top:var(--akt-top)!important;left:var(--akt-rail)!important;right:0!important;bottom:calc(var(--akt-bottom) + var(--akt-subp) + var(--akt-tl))!important}
+body.sk-touch.sk-simple #x81tl{left:var(--akt-rail)!important;right:0!important;bottom:calc(var(--akt-bottom) + var(--akt-subp))!important;height:62px!important}
+body.sk-touch.sk-simple #x81tl::before{display:none!important}
+body.sk-touch.sk-simple #x81tl .ctl button,body.sk-touch.sk-simple #x81tl .rt button,body.sk-touch.sk-simple #x81tl .it{min-height:40px}
+
+/* top bar */
+#aktTop,#aktRail,#aktSubP,#aktFab,#aktFabL{display:none}
+body.sk-touch.sk-simple #aktTop{position:fixed;left:0;right:0;top:0;height:var(--akt-top);z-index:40;display:flex;align-items:center;gap:4px;padding:0 6px;background:var(--s-chrome);border-bottom:1px solid var(--s-border);color:var(--s-text);box-sizing:border-box}
+body.sk-touch.sk-simple .akt-ib{flex:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:10px;background:transparent;color:var(--s-text2);cursor:pointer}
+body.sk-touch.sk-simple .akt-ib:active,body.sk-touch.sk-simple .akt-ib.on{background:var(--s-hover);color:var(--s-text)}
+body.sk-touch.sk-simple #aktDoc{display:inline-flex;align-items:center;gap:6px;height:40px;max-width:28vw;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--s-text);font:600 15px Inter,system-ui,sans-serif;cursor:pointer}
+body.sk-touch.sk-simple #aktDoc .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.sk-touch.sk-simple #aktWs{flex:none;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;margin-left:4px;border:1px solid var(--s-border);border-radius:18px;background:var(--s-panel2);color:var(--s-text);font:500 14px Inter,system-ui,sans-serif;cursor:pointer}
+body.sk-touch.sk-simple #aktSub{display:flex;gap:6px;min-width:0;overflow-x:auto;scrollbar-width:none;margin-left:6px}
+body.sk-touch.sk-simple #aktSub::-webkit-scrollbar{display:none}
+body.sk-touch.sk-simple .akt-sp{flex:1}
+body.sk-touch.sk-simple .akt-chip{flex:none;height:36px;padding:0 14px;border:1px solid var(--s-border);border-radius:18px;background:transparent;color:var(--s-text2);font:500 14px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+body.sk-touch.sk-simple .akt-chip.on{background:var(--s-sel);border-color:var(--s-acc);color:var(--s-selText,#BFD6FF)}
+body.sk-touch.sk-simple .akt-chip.ws{background:var(--s-panel2);color:var(--s-text)}
+body.sk-touch.sk-simple.akt-phone #aktWs,body.sk-touch.sk-simple.akt-phone #aktSub{display:none}
+body.sk-touch.sk-simple.akt-phone #aktDoc{max-width:40vw;font-size:14px}
+
+/* tool rail (tablet) */
+body.sk-touch.sk-simple #aktRail{position:fixed;left:0;top:var(--akt-top);bottom:0;width:var(--akt-rail);z-index:35;display:flex;flex-direction:column;gap:2px;padding:4px 6px 20px;box-sizing:border-box;overflow-x:hidden;overflow-y:auto;background:var(--s-chrome);border-right:1px solid var(--s-border);scrollbar-width:none;-webkit-overflow-scrolling:touch}
+body.sk-touch.sk-simple #aktRail::-webkit-scrollbar{display:none}
+body.sk-touch.sk-simple .akt-gl{flex:none;padding:10px 2px 3px;font:500 10px Inter,system-ui,sans-serif;letter-spacing:.4px;text-transform:uppercase;color:var(--s-text3);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.sk-touch.sk-simple .akt-tb{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;min-height:60px;padding:6px 2px;border:0;border-radius:10px;background:transparent;color:var(--s-text);font:11px/1.15 Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation}
+body.sk-touch.sk-simple .akt-tb svg{width:24px;height:24px;flex:none;stroke:var(--s-icon,#A9B1BB);fill:none;stroke-width:1.5}
+body.sk-touch.sk-simple .akt-tb span{max-width:100%;text-align:center;overflow-wrap:anywhere}
+body.sk-touch.sk-simple .akt-tb i{font-style:normal;color:var(--s-text3)}
+body.sk-touch.sk-simple .akt-tb:active{background:var(--s-hover)}
+body.sk-touch.sk-simple .akt-tb.on{background:var(--s-sel)}
+body.sk-touch.sk-simple .akt-tb.on svg{stroke:var(--s-acc)}
+/* bottom bar (phone) */
+body.sk-touch.sk-simple.akt-phone #aktRail{top:auto;right:0;width:auto;height:var(--akt-bottom);flex-direction:row;align-items:center;padding:4px 6px;border-right:0;border-top:1px solid var(--s-border);overflow-x:auto;overflow-y:hidden}
+body.sk-touch.sk-simple.akt-phone .akt-gl{width:1px;height:36px;padding:0;margin:0 4px;font-size:0;background:var(--s-border)}
+body.sk-touch.sk-simple.akt-phone .akt-tb{width:66px;min-height:56px;padding:4px 2px}
+body.sk-touch.sk-simple.akt-phone .akt-tb span{max-height:2.3em;overflow:hidden}
+body.sk-touch.sk-simple.akt-phone #aktSubP{position:fixed;left:0;right:0;bottom:var(--akt-bottom);height:var(--akt-subp);z-index:35;display:flex;align-items:center;gap:6px;padding:0 8px;box-sizing:border-box;overflow-x:auto;scrollbar-width:none;background:var(--s-chrome);border-top:1px solid var(--s-border)}
+body.sk-touch.sk-simple.akt-phone #aktSubP .akt-chip{height:34px}
+body.sk-touch.sk-simple.akt-focus #aktRail,body.sk-touch.sk-simple.akt-focus #aktSubP,body.sk-touch.sk-simple.akt-sk #aktRail,body.sk-touch.sk-simple.akt-sk #aktSubP{display:none!important}
+
+/* Browser and Properties: slide-over sheets */
+body.sk-touch.sk-simple #left.panel,body.sk-touch.sk-simple #right.panel{position:absolute!important;top:10px!important;bottom:10px!important;width:min(340px,calc(100vw - 130px))!important;z-index:28;display:flex!important;flex-direction:column;overflow:auto!important;padding:10px 0 8px!important;box-sizing:border-box;border:1px solid var(--s-border)!important;border-radius:14px!important;box-shadow:0 18px 48px rgba(0,0,0,.45);transition:transform .22s ease,opacity .18s ease;opacity:0;pointer-events:none}
+body.sk-touch.sk-simple #left.panel{left:10px!important;right:auto!important;transform:translateX(calc(-100% - 30px))}
+body.sk-touch.sk-simple #right.panel{right:10px!important;left:auto!important;transform:translateX(calc(100% + 30px))}
+body.sk-touch.sk-simple.akt-lo #left.panel,body.sk-touch.sk-simple.akt-ro #right.panel{transform:none;opacity:1;pointer-events:auto}
+body.sk-touch.sk-simple #left.panel::before,body.sk-touch.sk-simple #right.panel::before,body.sk-touch.sk-simple #lpMin,body.sk-touch.sk-simple #rpMin{display:none!important}
+body.sk-touch.sk-simple.akt-phone #left.panel,body.sk-touch.sk-simple.akt-phone #right.panel{top:auto!important;bottom:0!important;left:0!important;right:0!important;width:auto!important;height:64%;border-radius:16px 16px 0 0!important;transform:translateY(calc(100% + 20px))}
+body.sk-touch.sk-simple.akt-phone.akt-lo #left.panel,body.sk-touch.sk-simple.akt-phone.akt-ro #right.panel{transform:none}
+body.sk-touch.sk-simple #featList .fitem{min-height:46px;align-items:center}
+body.sk-touch.sk-simple .panel input,body.sk-touch.sk-simple .panel select,body.sk-touch.sk-simple .panel button{min-height:36px}
+body.sk-touch.sk-simple #fbulk .r1 .muted{display:none!important}
+
+/* floating buttons on the model */
+body.sk-touch.sk-simple #aktFab,body.sk-touch.sk-simple #aktFabL{position:absolute;bottom:12px;z-index:24;display:flex;flex-direction:column;gap:8px}
+body.sk-touch.sk-simple #aktFab{right:12px}
+body.sk-touch.sk-simple #aktFabL{left:12px}
+body.sk-touch.sk-simple .akt-fb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:56px;height:56px;border:1px solid var(--s-border);border-radius:14px;background:var(--s-float);color:var(--s-text2);font:500 10px Inter,system-ui,sans-serif;cursor:pointer;touch-action:manipulation;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+body.sk-touch.sk-simple .akt-fb:active{background:var(--s-hover)}
+body.sk-touch.sk-simple .akt-fb.on{background:var(--s-sel);border-color:var(--s-acc);color:var(--s-acc)}
+body.sk-touch.sk-simple.akt-phone .akt-fb{width:48px;height:48px;border-radius:12px}
+body.sk-touch.sk-simple.akt-phone .akt-fb span{display:none}
+body.sk-touch.sk-simple.akt-sk #aktFab,body.sk-touch.sk-simple.akt-sk #aktFabL{display:none!important}
+body.sk-touch.sk-simple.akt-lo #aktFabL{left:min(362px,calc(100vw - 118px))}
+body.sk-touch.sk-simple.akt-ro #aktFab{right:min(362px,calc(100vw - 118px))}
+body.sk-touch.sk-simple.akt-phone.akt-lo #aktFabL,body.sk-touch.sk-simple.akt-phone.akt-ro #aktFab{display:none!important}
+/* things on the model that the touch layout replaces or moves */
+body.sk-touch.sk-simple #aakVC{transform:scale(.82);transform-origin:top right}
+body.sk-touch.sk-simple.akt-phone #aakVC{transform:scale(.62)}
+body.sk-touch.sk-simple #aakVC .vb,body.sk-touch.sk-simple #nwLaunch,body.sk-touch.sk-simple #aakVC .afg,body.sk-touch.sk-simple #aakChip .afg,body.sk-touch.sk-simple #uxCoach .afg{display:none!important}
+body.sk-touch.sk-simple #frmDirectPill{top:84px!important;bottom:auto!important;left:12px!important}
+body.sk-touch.sk-simple #aakNavPill{left:auto!important;right:12px!important;top:112px!important;bottom:auto!important;transform:none!important}
+body.sk-touch.sk-simple.akt-phone #aakNavPill{top:auto!important;bottom:236px!important;flex-direction:column}
+body.sk-touch.sk-simple.akt-phone #uxCoach{display:none!important}
+body.sk-touch.sk-simple #x81tl{padding-top:0!important;align-items:center}
+body.sk-touch.sk-simple #hint{max-width:calc(100% - 180px);white-space:normal}
+body.sk-touch.sk-simple #uxCoach{left:50%!important;right:auto!important;transform:translateX(-50%);bottom:12px!important;max-width:calc(100% - 170px);flex-wrap:wrap}
+body.sk-touch.sk-simple #uxCoach button{min-height:40px}
+body.sk-touch.sk-simple .uni-pop button,body.sk-touch.sk-simple .x81menu button{min-height:44px!important;font-size:14px!important}
+
+/* phone: tool dialogs become a bottom sheet; the floating field-help card and the one-finger switch step aside */
+body.sk-touch.sk-simple.akt-phone #modal .dlg{left:0!important;right:0!important;top:auto!important;bottom:0!important;width:auto!important;max-width:none!important;max-height:58vh!important;transform:none!important;border-radius:16px 16px 0 0!important;overflow:auto!important;box-shadow:0 -12px 36px rgba(0,0,0,.45)}
+body.sk-touch.sk-simple.akt-phone #aakFH{display:none!important}
+body.sk-touch.sk-simple.akt-phone:has(#modal:not(.hidden)) #aakNavPill,body.sk-touch.sk-simple.akt-phone:has(#akmTable) #aakNavPill{display:none!important}
+body.sk-touch.sk-simple.akt-phone.akt-lo #aakNavPill,body.sk-touch.sk-simple.akt-phone.akt-ro #aakNavPill{display:none!important}
+body.sk-touch.sk-simple #modal .dlg input,body.sk-touch.sk-simple #modal .dlg select,body.sk-touch.sk-simple #modal .dlg button{min-height:40px}
+
+/* drawers and sheets */
+.akt-sheet{position:fixed;inset:0;z-index:2147482000;font-family:Inter,"Segoe UI",system-ui,sans-serif}
+.akt-bd{position:absolute;inset:0;background:rgba(0,0,0,.42)}
+.akt-pn{position:absolute;top:0;bottom:0;left:0;width:min(360px,88vw);display:flex;flex-direction:column;background:var(--s-panel,#1F2227);color:var(--s-text,#E4E7EB);border-right:1px solid var(--s-border,#30353C);box-shadow:0 18px 48px rgba(0,0,0,.45);animation:aktIn .2s ease}
+@keyframes aktIn{from{transform:translateX(-30px);opacity:0}to{transform:none;opacity:1}}
+.akt-pn header{flex:none;display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 6px 0 16px;border-bottom:1px solid var(--s-border,#30353C);font-size:15px}
+.akt-x{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:10px;background:none;color:var(--s-text2,#A9B1BB)}
+.akt-sc{flex:1;overflow:auto;padding:6px 8px 24px;-webkit-overflow-scrolling:touch}
+.akt-sec h4{margin:14px 8px 4px;font:500 11px Inter,system-ui,sans-serif;letter-spacing:.5px;text-transform:uppercase;color:var(--s-text3,#8C95A0)}
+.akt-sheet .akp-mi{min-height:46px;font-size:15px;border-radius:8px}
+.akt-chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 6px}
+.akt-sheet .akt-chip{flex:none;height:36px;padding:0 14px;border:1px solid var(--s-border,#30353C);border-radius:18px;background:transparent;color:var(--s-text2,#A9B1BB);font:500 14px Inter,system-ui,sans-serif}
+.akt-sheet .akt-chip.on{background:var(--s-sel);border-color:var(--s-acc);color:var(--s-selText,#BFD6FF)}
