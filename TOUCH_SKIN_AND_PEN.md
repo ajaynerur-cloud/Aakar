@@ -110,6 +110,18 @@ not, with keyboard timing like a Bluetooth tape: 4/4 runs build the exact box), 
 rectangle, circle, walls with the direction buttons on a tablet, a selected line's dimension changed, a fixed size swapped), the measurements table (record three walls by name,
 build a Box from them by name and Use, linked; re-measure → the box rebuilds; undo; CSV; save and reload), `npm test`.
 
+## Saving in the Android app
+Android's WebView ignores browser downloads, so in the APK Save, Export, CSV and every other download did nothing and
+no location was asked; the "sent to your Downloads" card was wrong and its Share button does not work in a WebView.
+Now, inside the Android app only, every download opens Android's **Save to** picker (Downloads, Documents, Drive, SD card…)
+with the file name filled in, and writes the file where you choose; you get "Saved name" or "Not saved (cancelled)".
+- `src/ui/akp-android-save.js`: catches download links in the app (built into `app/index.html` by `tools/apply-akp.js`).
+- `mobile/native/AakarSavePlugin.java`: the native picker and writer; `mobile/prepare.js` copies it into the Android
+  project and registers it in `MainActivity`. **Rebuild the APK** (the Build Android workflow) to get it; an old APK
+  with the new page says "Saving needs the updated Android app".
+- Files with their own extension (.aakar and similar) are saved as plain files so Android does not add ".json" or ".bin".
+- Each Save asks where to save (Android does not let a WebView rewrite the same file silently).
+
 ## Bugs found in the review and fixed
 - **Typing a number into the sketch's dimension picker gave the wrong value** (an existing app bug: typing 320 gave 20).
   Each digit replaced the box, and a select-all on focus ate the next digit. Digits now add up (`tools/apply-akp.js`, patches 2c and 2d).

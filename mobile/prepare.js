@@ -39,6 +39,17 @@ x = x.replace(/<activity\b([^>]*)>/, (all, a) => {
 });
 fs.writeFileSync(man, x);
 
+// 4b) native "Save to" picker (Android's WebView ignores browser downloads, so Save / Export did nothing)
+{
+  const pkg = path.join(__dirname, 'android/app/src/main/java/com/aakar/mobile');
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.copyFileSync(path.join(__dirname, 'native/AakarSavePlugin.java'), path.join(pkg, 'AakarSavePlugin.java'));
+  fs.writeFileSync(path.join(pkg, 'MainActivity.java'),
+    'package com.aakar.mobile;\n\nimport android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;\n\n' +
+    'public class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(Bundle savedInstanceState) {\n' +
+    '        registerPlugin(AakarSavePlugin.class);\n        super.onCreate(savedInstanceState);\n    }\n}\n');
+}
+
 // 5) version + big heap for large sketches
 const gr = path.join(__dirname, 'android/app/build.gradle'); let g = fs.readFileSync(gr, 'utf8');
 g = g.replace(/versionCode\s+\d+/, 'versionCode ' + code).replace(/versionName\s+"[^"]*"/, 'versionName "' + version + '"');

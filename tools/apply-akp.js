@@ -71,6 +71,11 @@ patch('sketch dimension picker: no select-all while typing',
   "dm.act = +inp.dataset.i; dmMark(); if (dm._ty && Date.now() - dm._ty.t < 300) return; setTimeout(() => { try { inp.select(); } catch (e0) { /* ignore */ } }, 0); } });",
   "if (dm._ty && Date.now() - dm._ty.t < 300) return; setTimeout");
 
+patch('Android app: no "sent to your Downloads" card when the file was saved natively',
+  "    if (touch) {\n      try {\n        const old = document.getElementById('aakDlCard');",
+  "    if (touch && !(window.AAKAR_SAVE && window.AAKAR_SAVE.native)) {\n      try {\n        const old = document.getElementById('aakDlCard');",
+  "if (touch && !(window.AAKAR_SAVE && window.AAKAR_SAVE.native))");
+
 // 3) pick tolerance for the pen (was mouse-sized)
 patch('pick tolerance: pen',
   "tol = e.pointerType === 'touch' ? 26 : 15;",
@@ -95,7 +100,8 @@ else { const i = html.lastIndexOf('</body>'); if (i < 0) throw new Error('no </b
 // 6) the pen layer goes first in <head>, so its listeners run before every other script's
 const PS = '<!--AAKAR-PEN-START-->', PE = '<!--AAKAR-PEN-END-->';
 const pen = PS + '\n<script id="akp-pen">\n' + read('src/ui/akp-pen.js') + '</script>\n' +
-  '<script id="akp-measure">\n' + read('src/ui/akp-measure.js') + '</script>\n' + PE;
+  '<script id="akp-measure">\n' + read('src/ui/akp-measure.js') + '</script>\n' +
+  '<script id="akp-android-save">\n' + read('src/ui/akp-android-save.js') + '</script>\n' + PE;
 const c = html.indexOf(PS), d = html.indexOf(PE);
 if (c >= 0 && d > c) { html = html.slice(0, c) + pen + html.slice(d + PE.length); log.push('+ pen layer (replaced)'); }
 else {   // right after <meta charset> (which must stay in the first 1024 bytes), else right after <head>

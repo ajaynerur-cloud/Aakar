@@ -1,28 +1,32 @@
-# Aakar 8.17.1 — what goes into Git
+# Aakar
 
-## Upload this (it is the whole app)
-`index.html`  → repo root, replacing the existing index.html.
+Parametric CAD in one page: sketch, solid, NURBS, SubD, BIM, analysis, drawings and render.
+Runs in the browser, as a Windows desktop app (Electron) and as an Android app (Capacitor).
 
-AakarKernel 1.1 and every tool below are **built into index.html** (plain JavaScript, nothing is loaded separately),
-so GitHub Pages and the Electron + GitHub Actions EXE build keep working with index.html alone.
-
-## Optional: readable source copies (src/)
-The same code, extracted from index.html so it can be browsed and diffed in Git. They are NOT loaded by the app:
-if you edit one, copy the change back into index.html (inside the matching `<script id=...>` block).
-
-| File | What it is |
+## Layout
+| Path | What it is |
 |---|---|
-| src/kernel/aakar-kernel-core.js | AakarKernel core (analytic B-rep, booleans, mass properties, STEP) — `<script id="aakar-kernel">` |
-| src/kernel/aakar-kernel-wire.js | Wires the kernel into the app, engine switch (AakarKernel / OpenCascade / SMLib) |
-| src/kernel/aakar-kernel-1.1-clash.js | 1.1 additions: clash checks, feature list, version 1.1.0 |
-| src/kernel/aakar-kernel-1.1-construct-engine.js | 1.1 construction maths (planes, axes, points, coordinate systems, sections, curve/mesh intersection) |
-| src/reference/* | Reference geometry + Curves + Instant3D + tool-row scroll chevrons (8.16) |
-| src/surface/surface-tools-engine.js | 8.17: Planar surface · Trim surface by surface · Mid-surface · Radiate surface · Knit |
-| src/surface/surface-tools-toolbar.js | Toolbar group "Surface tools" (NURBS and NURBS+ tabs) |
-| src/solid/solid-face-tools-engine.js | 8.17: Delete face (heal / open shell) · Replace face (plane or surface) on solids |
-| src/solid/solid-face-tools-toolbar.js | Toolbar group "Face tools" |
+| `app/index.html` | **The app.** Everything is inside this one file. The desktop and Android builds use it. |
+| `index.html` | Copy of `app/index.html` for GitHub Pages. Keep the two the same. |
+| `app/occt/`, `occt/` | Optional OpenCascade (occt-wasm) loader. `npm run fetch-occt` downloads the engine. |
+| `app/tutorials/`, `app/*Tutorials*.json` | Tutorial videos and tutorial packs. |
+| `main.js`, `preload.js`, `prompt*.*` | Electron desktop shell. |
+| `mobile/` | Android build (`npm install && node prepare.js`, then Gradle). |
+| `kernel/` | AakarKernel sources and tests (`node kernel/test/run-all.js app/index.html`). |
+| `src/` | Readable copies of code that is inside `app/index.html`. `src/ui/` is the source of the touch skin, pen and measuring tools. |
+| `tools/apply-akp.js` | Rebuilds the touch skin, pen and measuring code into `app/index.html` from `src/ui/`. |
+| `addons/`, `examples/`, `tests/`, `test/` | Add-on sources, design-table examples and test suites. |
+| `docs/` | Feature notes. |
+| `.github/workflows/` | Windows EXE, Android APK, kernel tests and CI. |
 
-The 8.17 modules are inside `<script id="aakar-ref-js">` at the end of index.html.
+## Commands
+```
+npm install        # Electron and the builder
+npm start          # run the desktop app
+npm test           # quick check of app/index.html
+npm run dist       # Windows installer + portable EXE in dist/
+```
 
-## Self-test (browser console)
-`CAD.exact.selfTest()` → 22 of 22 passed.
+## Notes
+- `TOUCH_SKIN_AND_PEN.md`: touch skin, Android pen, REEKON measuring tools and the measurements table.
+- `ANDROID_AND_TOUCH.md`, `CHANGELOG-final.md`, `CHANGELOG.md`: earlier notes.
