@@ -35,7 +35,8 @@ const man = path.join(__dirname, 'android/app/src/main/AndroidManifest.xml');
 let x = fs.readFileSync(man, 'utf8');
 x = x.replace(/<activity\b([^>]*)>/, (all, a) => {
   a = a.replace(/\s+android:(screenOrientation|hardwareAccelerated|windowSoftInputMode)="[^"]*"/g, '');
-  return '<activity' + a + '\n            android:screenOrientation="fullUser"\n            android:hardwareAccelerated="true"\n            android:windowSoftInputMode="adjustResize">';
+  a = a.replace(/\s+android:autoRemoveFromRecents="[^"]*"/g, '');
+  return '<activity' + a + '\n            android:screenOrientation="fullUser"\n            android:hardwareAccelerated="true"\n            android:autoRemoveFromRecents="true"\n            android:windowSoftInputMode="adjustResize">';
 });
 fs.writeFileSync(man, x);
 
@@ -45,9 +46,15 @@ fs.writeFileSync(man, x);
   fs.mkdirSync(pkg, { recursive: true });
   fs.copyFileSync(path.join(__dirname, 'native/AakarSavePlugin.java'), path.join(pkg, 'AakarSavePlugin.java'));
   fs.writeFileSync(path.join(pkg, 'MainActivity.java'),
-    'package com.aakar.mobile;\n\nimport android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;\n\n' +
+    'package com.aakar.mobile;\n\nimport android.os.Bundle;\nimport androidx.activity.OnBackPressedCallback;\nimport com.getcapacitor.BridgeActivity;\n\n' +
     'public class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(Bundle savedInstanceState) {\n' +
-    '        registerPlugin(AakarSavePlugin.class);\n        super.onCreate(savedInstanceState);\n    }\n}\n');
+    '        registerPlugin(AakarSavePlugin.class);\n        super.onCreate(savedInstanceState);\n' +
+    '        // Back: the page closes what is open (menu, card, panel) or asks "Close Aakar?"; "exit" ends the app and removes it from recent apps\n' +
+    '        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {\n' +
+    '            @Override\n            public void handleOnBackPressed() {\n' +
+    '                if (bridge == null || bridge.getWebView() == null) { finishAndRemoveTask(); return; }\n' +
+    '                bridge.getWebView().evaluateJavascript("window.AAKAR_BACK ? window.AAKAR_BACK() : \'exit\'", (v) -> { if ("\\"exit\\"".equals(v)) finishAndRemoveTask(); });\n' +
+    '            }\n        });\n    }\n}\n');
 }
 
 // 5) version + big heap for large sketches

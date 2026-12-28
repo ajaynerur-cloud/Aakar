@@ -92,7 +92,8 @@ patch('calculator drag: pointer events',
 const START = '<!--AAKAR-AKP-START-->', END = '<!--AAKAR-AKP-END-->';
 const block = START + '\n<style id="akp-shell-css">\n' + read('src/ui/akp-shell.css') + '</style>\n' +
   '<script id="akp-shell">\n' + read('src/ui/akp-shell.js') + '</script>\n' +
-  '<script id="akp-mtable">\n' + read('src/ui/akp-mtable.js') + '</script>\n' + END;
+  '<script id="akp-mtable">\n' + read('src/ui/akp-mtable.js') + '</script>\n' +
+  '<script id="akp-float">\n' + read('src/ui/akp-float.js') + '</script>\n' + END;
 const a = html.indexOf(START), b = html.indexOf(END);
 if (a >= 0 && b > a) { html = html.slice(0, a) + block + html.slice(b + END.length); log.push('+ shell block (replaced)'); }
 else { const i = html.lastIndexOf('</body>'); if (i < 0) throw new Error('no </body> in ' + file); html = html.slice(0, i) + block + '\n' + html.slice(i); log.push('+ shell block'); }

@@ -38,6 +38,13 @@ public class AakarSavePlugin extends Plugin {
         startActivityForResult(call, i, "picked");
     }
 
+    /** Close Aakar completely: the app ends and leaves the recent-apps list. */
+    @PluginMethod
+    public void exitApp(PluginCall call) {
+        call.resolve();
+        getActivity().runOnUiThread(() -> getActivity().finishAndRemoveTask());
+    }
+
     @ActivityCallback
     private void picked(PluginCall call, ActivityResult result) {
         if (call == null) return;

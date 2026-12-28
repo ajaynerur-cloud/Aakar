@@ -122,6 +122,21 @@ with the file name filled in, and writes the file where you choose; you get "Sav
 - Files with their own extension (.aakar and similar) are saved as plain files so Android does not add ".json" or ".bin".
 - Each Save asks where to save (Android does not let a WebView rewrite the same file silently).
 
+## Closing the Android app
+- The back button first closes what is open (popup, tool card, menu drawer, Browser / Properties, measurements table,
+  the current sketch tool); with nothing open it asks **Close Aakar?** (Save first · Cancel · Close).
+- Close ends the app completely and removes it from the recent-apps list (`finishAndRemoveTask`, and
+  `autoRemoveFromRecents` in the manifest). Swiping Aakar away in recent apps also ends it.
+- Chrome was being opened by the old save fallback ("Share / save to…" opened the file in Chrome); that path is gone in
+  the app. Links to web pages (help, videos) still open in Chrome, which is Chrome's own window: close it there.
+- Needs the rebuilt APK (`mobile/prepare.js` writes the back handling into `MainActivity`).
+
+## Floating controls on the model (touch skin)
+The Orbit / Pan / Select pill and the two button stacks keep clear of open panels, tool cards, the measurements table,
+field help and the view cube, moving to the nearest free spot (`src/ui/akp-float.js`). Each has a grip (⠿): drag it
+anywhere; its place is remembered separately for portrait and landscape; double-tap the grip to put it back.
+On screens narrower than 940 px only one of Browser / Properties is open at a time, so the model keeps room.
+
 ## Bugs found in the review and fixed
 - **Typing a number into the sketch's dimension picker gave the wrong value** (an existing app bug: typing 320 gave 20).
   Each digit replaced the box, and a select-all on focus ate the next digit. Digits now add up (`tools/apply-akp.js`, patches 2c and 2d).

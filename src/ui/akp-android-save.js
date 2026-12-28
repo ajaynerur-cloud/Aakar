@@ -62,6 +62,45 @@
     blobFor(href).then(function (b) { if (b) save(name, b); else toast('Could not read ' + name, true); }, function (e) { toast('Could not read ' + name + ': ' + e, true); });
     return true;
   }
+  /* Android back button (MainActivity calls AAKAR_BACK): close what is open first, then ask before closing Aakar.
+     "exit" makes the app end completely and leave the recent-apps list. */
+  function callExit() {
+    try { if (C.Plugins && C.Plugins.AakarSave && C.Plugins.AakarSave.exitApp) return C.Plugins.AakarSave.exitApp(); } catch (e) { /* ignore */ }
+    try { if (typeof C.nativePromise === 'function') return C.nativePromise('AakarSave', 'exitApp', {}); } catch (e) { /* ignore */ }
+  }
+  function vis(el) { if (!el) return false; var cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') return false; var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+  function esc() { var t = document.activeElement && document.activeElement !== document.body ? document.activeElement : document; ['keydown', 'keyup'].forEach(function (k) { t.dispatchEvent(new KeyboardEvent(k, { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true })); }); }
+  function askClose() {
+    var old = document.getElementById('aakExitAsk'); if (old) { old.remove(); return 'exit'; }   // back twice: close
+    var c = document.createElement('div'); c.id = 'aakExitAsk';
+    c.style.cssText = 'position:fixed;inset:0;z-index:2147483600;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);font:15px Inter,system-ui,sans-serif';
+    c.innerHTML = '<div style="background:#1b2230;color:#e6eefc;border:1px solid #33415a;border-radius:16px;padding:20px 22px;max-width:min(380px,90vw);box-shadow:0 20px 50px rgba(0,0,0,.5)">' +
+      '<div style="font-weight:600;font-size:17px;margin-bottom:6px">Close Aakar?</div><div style="color:#a9b6cc;margin-bottom:16px">Anything not saved will be lost.</div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap"><button data-a="save" style="min-height:44px;padding:0 16px;border-radius:10px;border:1px solid #3a4a66;background:#243047;color:#e6eefc;font:600 14px inherit">Save first</button>' +
+      '<button data-a="no" style="min-height:44px;padding:0 16px;border-radius:10px;border:1px solid #3a4a66;background:#243047;color:#e6eefc;font:600 14px inherit">Cancel</button>' +
+      '<button data-a="yes" style="min-height:44px;padding:0 16px;border-radius:10px;border:0;background:#e5484d;color:#fff;font:600 14px inherit">Close</button></div></div>';
+    c.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('[data-a]'); if (!a && e.target !== c) return; c.remove(); if (!a) return;
+      if (a.dataset.a === 'yes') callExit();
+      else if (a.dataset.a === 'save') { try { window.AakarFile && AakarFile.saveDocument && AakarFile.saveDocument(); } catch (x) { /* ignore */ } }
+    });
+    document.body.appendChild(c); return 'handled';
+  }
+  window.AAKAR_BACK = function () {
+    try {
+      var b = document.body, ask = document.getElementById('aakExitAsk');
+      if (ask) { ask.remove(); return 'handled'; }                                              // back on the question = Cancel
+      var sheet = document.querySelector('.akt-sheet'); if (sheet) { esc(); if (document.querySelector('.akt-sheet')) sheet.remove(); return 'handled'; }
+      var pop = Array.prototype.filter.call(document.querySelectorAll('.uni-pop,.x81menu,.pl-menu,.akp-dd'), vis)[0]; if (pop) { esc(); if (vis(pop)) pop.style.display = 'none'; return 'handled'; }
+      var m = document.getElementById('modal'); if (m && !m.classList.contains('hidden') && vis(m)) { var x = m.querySelector('#dlgCancel'); if (x) x.click(); else esc(); return 'handled'; }
+      if (document.getElementById('akmTable')) { var tc = document.querySelector('#akmTable [data-x]'); if (tc) tc.click(); else document.getElementById('akmTable').remove(); return 'handled'; }
+      if (b.classList.contains('akt-lo') || b.classList.contains('akt-ro')) { b.classList.remove('akt-lo', 'akt-ro'); return 'handled'; }
+      var sk = document.getElementById('sketcher'); if (sk && vis(sk)) { esc(); return 'handled'; }  // in a sketch: cancel the current tool (Finish / ✕ leave the sketch)
+      return askClose();
+    } catch (e) { return 'exit'; }
+  };
+  api.exit = callExit;
+
   /* a.click() on a download link, attached to the page or not */
   var ck = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () { if (handle(this)) return; return ck.apply(this, arguments); };

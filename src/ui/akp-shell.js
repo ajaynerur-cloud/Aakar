@@ -242,7 +242,7 @@
   function panel(side) {
     var cls = side === 'left' ? 'akt-lo' : 'akt-ro', other = side === 'left' ? 'akt-ro' : 'akt-lo';
     var on = !body.classList.contains(cls); body.classList.toggle(cls, on);
-    if (on && body.classList.contains('akt-phone')) body.classList.remove(other);
+    if (on && (body.classList.contains('akt-phone') || innerWidth < 940)) body.classList.remove(other);   // narrow screens: one panel at a time, so the model and the controls keep room
     syncFab(); setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 30);
   }
   function syncFab() {

@@ -25,7 +25,9 @@ body.akp #akpGear{display:inline-flex!important;margin:0 2px}
 /* clutter that now lives in the menus */
 body.akp #x855bar,body.akp .x6bar,body.akp #akHome{display:none!important}
 /* still laid out (other modules place their buttons next to Preferences only while it is on screen), just not seen */
-body.akp #aakCalcBtn,body.akp #aakDsgBtn,body.akp #aakar-pref-safe-btn{position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;padding:0!important;margin:0!important;border:0!important;overflow:hidden!important;clip-path:inset(50%)!important;opacity:0!important;pointer-events:none!important}
+body.akp #aakCalcBtn,body.akp #aakDsgBtn,body.akp #aakar-pref-safe-btn{position:fixed!important;left:0!important;top:0!important;z-index:2147483647!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;padding:0!important;margin:0!important;border:0!important;overflow:hidden!important;opacity:0!important;pointer-events:auto!important}
+/* kept clickable for scripts and tests (a 1 px invisible target in the corner); the menus and the gear are what people use */
+body.akp #aakDsgBtn{left:1px!important}body.akp #aakar-pref-safe-btn{left:2px!important}
 body.akp #tbEdit{display:none!important}
 body.akp #wsPills{flex:0 1 auto!important;margin-left:8px!important}
 /* ribbon: the first three tools of a group large, the rest in three small rows */
@@ -167,3 +169,13 @@ body.sk-touch.sk-simple #modal .dlg input,body.sk-touch.sk-simple #modal .dlg se
 .akt-chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 6px}
 .akt-sheet .akt-chip{flex:none;height:36px;padding:0 14px;border:1px solid var(--s-border,#30353C);border-radius:18px;background:transparent;color:var(--s-text2,#A9B1BB);font:500 14px Inter,system-ui,sans-serif}
 .akt-sheet .akt-chip.on{background:var(--s-sel);border-color:var(--s-acc);color:var(--s-selText,#BFD6FF)}
+
+/* floating controls: a grip to move them (akp-float.js); hidden outside the touch skin */
+.akt-grip{display:none}
+body.sk-touch.sk-simple .akt-grip{display:flex;align-items:center;justify-content:center;flex:0 0 auto;align-self:center;min-width:28px;min-height:28px;padding:0;margin:0;border:0;border-radius:8px;background:transparent;color:var(--s-text3);cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}
+body.sk-touch.sk-simple .akt-grip:active,body.sk-touch.sk-simple .akt-moving .akt-grip{color:var(--s-acc);background:var(--s-hover);cursor:grabbing}
+body.sk-touch.sk-simple #aktFab .akt-grip,body.sk-touch.sk-simple #aktFabL .akt-grip{min-height:22px;width:56px;border-radius:10px;background:var(--s-float);border:1px solid var(--s-border)}
+body.sk-touch.sk-simple #aktFab .akt-grip svg,body.sk-touch.sk-simple #aktFabL .akt-grip svg{transform:rotate(90deg)}
+body.sk-touch.sk-simple.akt-phone #aktFab .akt-grip,body.sk-touch.sk-simple.akt-phone #aktFabL .akt-grip{width:48px}
+body.sk-touch.sk-simple .akt-moving{opacity:.85;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+body.sk-touch.sk-simple .akt-ontop{z-index:31!important}
