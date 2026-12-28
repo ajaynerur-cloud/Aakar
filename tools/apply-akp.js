@@ -81,6 +81,35 @@ patch('touch hit area: never larger than its button (Preferences tabs pressed OK
   "if(a&&a.content&&a.content!=='none'&&a.content!=='normal')continue;b.classList.add('aakhit');if(getComputedStyle(b).position==='static')b.style.setProperty('position','relative','important');}}",
   "b.classList.add('aakhit');if(getComputedStyle(b).position==='static')");
 
+patch('Calculator: open it from menus even when its top-bar button was never made',
+  "  window.addEventListener('keydown', function (e) { if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyC') { e.preventDefault(); toggle(); } }, true);",
+  "  window.AAKAR_CALC = { toggle: toggle, open: open };\n  window.addEventListener('keydown', function (e) { if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyC') { e.preventDefault(); toggle(); } }, true);",
+  "window.AAKAR_CALC = { toggle: toggle, open: open };");
+
+patch('kernel version: keep the real one (an old add-on stamped 1.5.0 over 1.12.0)',
+  "      AK.version = '1.5.0'; if (AK.kernel) AK.kernel.version = '1.5.0';",
+  "      if (!AK.version) AK.version = '1.5.0'; if (AK.kernel && !AK.kernel.version) AK.kernel.version = AK.version;   // keep the kernel's own version (it was overwritten with 1.5.0)",
+  "if (!AK.version) AK.version = '1.5.0';");
+
+// one app version everywhere: titles, Preferences and export headers read <meta name="aakar-version">
+function every(name, from, to) {
+  const n = html.split(from).length - 1;
+  if (!n) { if (html.includes(to)) { log.push('= ' + name + ' (already applied)'); return; } throw new Error('version "' + name + '": text not found'); }
+  html = html.split(from).join(to); log.push('+ ' + name + ' (' + n + ')');
+}
+const VER = "(window.AAKAR_VER ? window.AAKAR_VER() : '')";
+every('title after a window change', "' — Aakar 8';", "' — Aakar ' + " + VER + ";");
+every('title after saving', "document.title = base + ' — Aakar 8.5';", "document.title = base + ' — Aakar ' + " + VER + ";");
+every('old start-up title', "document.title = 'Aakar 5 — Parametric · NURBS · SubD · BIM · Analysis · Drawings';", "document.title = 'Aakar ' + " + VER + " + ' — Parametric · NURBS · SubD · BIM · Analysis · Drawings';");
+every('Preferences ▸ About', "color:#fff;padding:0 6px\">1.0.0</span>", "color:#fff;padding:0 6px\">' + " + VER + " + '</span>");
+every('status: Aakar 3', "status('Aakar 3 — parametric demo loaded.", "status('Parametric demo loaded.");
+every('status: Aakar 5', "P.status('Aakar 5 add-on loaded — new tools", "P.status('New tools");
+every('status: Aakar 7', "P.status('Aakar 7 — drag a group header", "P.status('Drag a group header");
+every('status: Aakar 8', "P.status('Aakar 8 — every project opens", "P.status('Every project opens");
+every('STEP / IFC header', "(''),'Aakar 1.0','Aakar','');`", "(''),'Aakar ${" + VER + "}','Aakar','');`");
+every('glTF generator', "generator: 'Aakar 1.0' }", "generator: 'Aakar ' + " + VER + " }");
+every('OBJ header', "let o = '# Aakar 8.1 OBJ (millimetres, Z up)\\nmtllib model.mtl\\n', mtl = '# Aakar 8.1 materials\\n'", "let o = '# Aakar ' + " + VER + " + ' OBJ (millimetres, Z up)\\nmtllib model.mtl\\n', mtl = '# Aakar ' + " + VER + " + ' materials\\n'");
+
 // 3) pick tolerance for the pen (was mouse-sized)
 patch('pick tolerance: pen',
   "tol = e.pointerType === 'touch' ? 26 : 15;",
@@ -106,6 +135,7 @@ else { const i = html.lastIndexOf('</body>'); if (i < 0) throw new Error('no </b
 // 6) the pen layer goes first in <head>, so its listeners run before every other script's
 const PS = '<!--AAKAR-PEN-START-->', PE = '<!--AAKAR-PEN-END-->';
 const pen = PS + '\n<script id="akp-pen">\n' + read('src/ui/akp-pen.js') + '</script>\n' +
+  '<script id="akp-version">\n' + read('src/ui/akp-version.js') + '</script>\n' +
   '<script id="akp-measure">\n' + read('src/ui/akp-measure.js') + '</script>\n' +
   '<script id="akp-android-save">\n' + read('src/ui/akp-android-save.js') + '</script>\n' + PE;
 const c = html.indexOf(PS), d = html.indexOf(PE);

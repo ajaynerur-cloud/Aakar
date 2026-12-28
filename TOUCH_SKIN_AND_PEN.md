@@ -144,7 +144,23 @@ Primitives, Hole, Thread…) opens its own options beside that list: a dropdown 
 and closes the lists; a tap on the model, Escape or the back button closes them too. A group with one tool stays a single
 button. On a phone the same groups sit in the bottom bar and open upwards.
 
+## Versions: one number everywhere
+- **App version** (currently 1.0.0): change it in one place only, `<meta name="aakar-version" content="1.0.0">` in
+  `app/index.html`. The window title ("Part 1 — Aakar 1.0.0"), Preferences ▸ About, the headers of exported STEP / IFC /
+  glTF / OBJ files, the Android app (`mobile/prepare.js`) and the Windows build (`tools/read-version.js` → package.json)
+  all read it. package.json is set to the same 1.0.0. (Before: the title said "Aakar 8" / "8.5", package.json 8.62.0,
+  Preferences 1.0.0, exports "Aakar 1.0" / "8.1".)
+- **Kernel version** (AakarKernel 1.12.0) is the geometry engine's own number, like a library: the built-in kernel, the
+  installed copy (`app/kernel/`) and AakarKernel.exe now all report 1.12.0. Before, an old add-on overwrote the built-in
+  kernel's version with 1.5.0, and `app/kernel/aakar-kernel.installable.js` was a stale 1.5.0 build.
+  `node kernel/build.js` now prints the real version and refreshes `app/kernel/` itself, so they stay the same.
+
 ## Bugs found in the review and fixed
+- **Designers (Stair Studio, cabinets, jigs, templates…) could not be found or opened in the Simple skin.** The app only
+  adds its Designers button next to a visible Preferences button, which Simple does not have, so the button was never made
+  and Tools ▸ Designers did nothing. Designers is now a labelled button in the top bar (desktop and touch; an icon on
+  phones) and in Tools, and it opens Designers directly. Alt+D still works. The Calculator had the same problem
+  (missing from Tools on desktop Simple); Tools ▸ Calculator now opens it directly too (Alt+C still works).
 - **Preferences on a tablet closed when you tapped another tab** (an existing app bug). On touch screens small buttons
   get an invisible larger tap area; the Preferences OK button had lost its positioning, so its tap area grew to cover the
   whole dialog and every tap pressed OK. Tap areas now always stay the size of their button (`tools/apply-akp.js`).

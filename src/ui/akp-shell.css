@@ -12,7 +12,7 @@
 .akp-ib:hover{background:var(--s-hover,#2B3038);color:var(--s-text,#E4E7EB)}
 
 /* ===== Simple (desktop) ===== */
-#akpMenus,#akpQuick,#akpSearch,#akpGear,#akpNav{display:none}
+#akpMenus,#akpQuick,#akpSearch,#akpGear,#akpNav,#akpDesigners{display:none}
 body.akp #akpMenus{display:flex!important;align-items:center;margin-left:4px}
 body.akp #akpMenus button{height:28px;padding:0 9px;border:0;background:none;border-radius:5px;color:var(--s-text2);font:12px Inter,"Segoe UI",system-ui,sans-serif;cursor:pointer}
 body.akp #akpMenus button:hover,body.akp #akpMenus button.on{background:var(--s-hover);color:var(--s-text)}
@@ -194,3 +194,11 @@ body.sk-touch.sk-simple .akt-ft .akt-more{margin-left:auto;font-style:normal;col
 body.sk-touch.sk-simple .akt-ft:active,body.sk-touch.sk-simple .akt-ft.open{background:var(--s-hover)}
 body.sk-touch.sk-simple .akt-ft.on{background:var(--s-acc-soft,rgba(59,130,246,.18));color:var(--s-acc)}
 body.sk-touch.sk-simple .akt-ft.on svg{stroke:var(--s-acc)}
+
+/* Designers in the top bar (Simple and touch) */
+body.akp #akpDesigners{display:inline-flex!important;align-items:center;gap:6px;height:28px;padding:0 10px;margin-right:6px;border:1px solid var(--s-border);border-radius:8px;background:transparent;color:var(--s-text);font:500 12.5px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+body.akp #akpDesigners:hover{background:var(--s-hover)}
+body.akp #akpDesigners svg{stroke:currentColor;fill:none}
+body.sk-touch.sk-simple #aktTop .akt-dsg{width:auto;padding:0 12px;gap:6px;display:inline-flex;align-items:center;font:500 13px Inter,system-ui,sans-serif}
+body.sk-touch.sk-simple.akt-phone #aktTop .akt-dsg span{display:none}
+body.sk-touch.sk-simple.akt-phone #aktTop .akt-dsg{padding:0;width:44px;justify-content:center}

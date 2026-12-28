@@ -236,6 +236,17 @@
   window.AAKAR_PEN = { get seen() { return seenPen; }, LONG_MS: LONG_MS, DBL_MS: DBL_MS };
 })();
 </script>
+<script id="akp-version">
+/* Aakar · one version everywhere
+ * The only place to change the app version is <meta name="aakar-version" content="…"> in app/index.html
+ * (tools/read-version.js copies it into package.json for the Windows / Android builds).
+ * The window title, Preferences ▸ About and the headers of exported STEP / IFC / glTF / OBJ files all read it from here.
+ */
+window.AAKAR_VER = function () {
+  var m = document.querySelector('meta[name="aakar-version"]');
+  return (m && m.getAttribute('content')) || '';
+};
+</script>
 <script id="akp-measure">
 /* Aakar · measuring tools straight into the tool card
  *
@@ -4089,7 +4100,7 @@ body.aaktouch #modal .dlg{width:auto!important}
     }
     const now = new Date().toISOString().slice(0, 19);
     return ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('Aakar model'),'2;1');",
-      `FILE_NAME(${str((opts.fileName || name) + '.step')},'${now}',('Aakar'),(''),'Aakar 1.0','Aakar','');`,
+      `FILE_NAME(${str((opts.fileName || name) + '.step')},'${now}',('Aakar'),(''),'Aakar ${(window.AAKAR_VER ? window.AAKAR_VER() : '')}','Aakar','');`,
       "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));", 'ENDSEC;', 'DATA;', ...out, 'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n');
   }
 
@@ -5272,7 +5283,7 @@ body.aaktouch #modal .dlg{width:auto!important}
     storeys.forEach(s => { if (s.els.length) E(`IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid()}',${oh},$,$,(${s.els.join(',')}),${s.ent})`); });
     mats.forEach((els, m) => E(`IFCRELASSOCIATESMATERIAL('${guid()}',${oh},$,$,(${els.join(',')}),${E(`IFCMATERIAL(${qs(m)},$,$)`)})`));
     const now = new Date().toISOString().slice(0, 19);
-    return ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');", `FILE_NAME('model.ifc','${now}',('Aakar'),(''),'Aakar 1.0','Aakar','');`, "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', ...out, 'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n');
+    return ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');", `FILE_NAME('model.ifc','${now}',('Aakar'),(''),'Aakar ${(window.AAKAR_VER ? window.AAKAR_VER() : '')}','Aakar','');`, "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', ...out, 'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n');
   }
   CAD.bim = { wallQuads, planChains, schedule, scheduleCSV, exportIFC, rectSection, levelZ };
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -15587,7 +15598,7 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
     const fs = F.add(st.doc, { type: 'sketch', params: { plane: { kind: 'std', name: 'XY', offset: 0 }, data: sk } });
     F.add(st.doc, { type: 'extrude', params: { sketch: fs.id, region: 'all', dist: 15, op: 'new' } });
     renderToolbar(); regenerate(); fitView();
-    status('Aakar 3 — parametric demo loaded. Use the ribbon tabs: Model · Surface · SubD · BIM · Analysis · Drawing.');
+    status('Parametric demo loaded. Use the ribbon tabs: Model · Surface · SubD · BIM · Analysis · Drawing.');
     hint('Left-drag empty space = orbit · Right-drag = orbit · Middle/Shift+Right = pan · Wheel = zoom');
     loop();
   };
@@ -17922,8 +17933,8 @@ function profLabel(r, i) { try { let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e1
   // ---------------------------------------------------------------- branding
   try {
     const b = document.querySelector('.brand span'); if (b) b.innerHTML = 'Aakar';
-    document.title = 'Aakar 5 — Parametric · NURBS · SubD · BIM · Analysis · Drawings';
-    P.status('Aakar 5 add-on loaded — new tools in Surface ▸ Surface+ / Surface edit / Analyse and SubD ▸ SubD+. Press ▶ Demo for a complex example.');
+    document.title = 'Aakar ' + (window.AAKAR_VER ? window.AAKAR_VER() : '') + ' — Parametric · NURBS · SubD · BIM · Analysis · Drawings';
+    P.status('New tools in Surface ▸ Surface+ / Surface edit / Analyse and SubD ▸ SubD+. Press ▶ Demo for a complex example.');
   } catch (e) { /* headless */ }
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -19166,7 +19177,7 @@ precision mediump float; void main(){}`;
   Object.keys(L.palettes).forEach(renderPalette);
   bodyCls(); applyCards(); enhance(); renderDocks();
   try { const b = document.querySelector('.brand span'); if (b) b.innerHTML = 'Aakar'; } catch (e) { /* ignore */ }
-  P.status('Aakar 7 — drag a group header to the left / right edge to dock it, back to the ribbon to undock, or onto the 3D view to float · ▾ collapses · ⌃ minimises the ribbon · ☷ Layout · ▶ Vase demo');
+  P.status('Drag a group header to the left / right edge to dock it, back to the ribbon to undock, or onto the 3D view to float · ▾ collapses · ⌃ minimises the ribbon · ☷ Layout · ▶ Vase demo');
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
@@ -19230,7 +19241,7 @@ precision mediump float; void main(){}`;
     P.regenerate();
     if (w.cam) Object.assign(P.R.cam, w.cam, { target: w.cam.target.slice() }); else P.fitView();
     P.redraw(); render();
-    document.title = w.name + ' — Aakar 8';
+    document.title = w.name + ' — Aakar ' + (window.AAKAR_VER ? window.AAKAR_VER() : '');
   }
   const busy = () => { if (st.sketching) { P.toast('Finish or cancel the sketch first (Enter / Esc)', true); return true; } return false; };
   function switchTo(w) { if (!w || w === W.active || busy()) return; capture(); load(w); P.status('Window: ' + w.name); }
@@ -19253,7 +19264,7 @@ precision mediump float; void main(){}`;
     else render();
     P.status('Closed ' + w.name);
   }
-  function rename(w) { const n = prompt('Window name', w.name); if (n && n.trim()) { w.name = n.trim(); render(); if (w === W.active) document.title = w.name + ' — Aakar 8'; } }
+  function rename(w) { const n = prompt('Window name', w.name); if (n && n.trim()) { w.name = n.trim(); render(); if (w === W.active) document.title = w.name + ' — Aakar ' + (window.AAKAR_VER ? window.AAKAR_VER() : ''); } }
   function save(w) {
     w = w || W.active; if (w === W.active) capture();
     const json = window.aakSer ? window.aakSer(w.doc) : F.serialize(w.doc);
@@ -19373,8 +19384,8 @@ precision mediump float; void main(){}`;
   CAD.v8 = CAD.v8 || {};
   CAD.v8.windows = { W, open, close, switchTo, save, rename, popOut, blankDoc, render };
   try { const b = document.querySelector('.brand span'); if (b) b.innerHTML = 'Aakar'; } catch (e) { /* ignore */ }
-  document.title = W.active.name + ' — Aakar 8';
-  P.status('Aakar 8 — every project opens in its own window (tabs under the ribbon, ✕ closes, ↗ pops out) · drag tool groups to the left / right edge to dock them · Render tab: materials, .skm, lights');
+  document.title = W.active.name + ' — Aakar ' + (window.AAKAR_VER ? window.AAKAR_VER() : '');
+  P.status('Every project opens in its own window (tabs under the ribbon, ✕ closes, ↗ pops out) · drag tool groups to the left / right edge to dock them · Render tab: materials, .skm, lights');
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
@@ -19912,7 +19923,7 @@ precision mediump float; void main(){}`;
   }
   function exportOBJ() {
     const objs = collectMeshes(); if (!objs.length) return P.toast('Nothing to export', true);
-    let o = '# Aakar 8.1 OBJ (millimetres, Z up)\nmtllib model.mtl\n', mtl = '# Aakar 8.1 materials\n', base = 1; const done = new Set();
+    let o = '# Aakar ' + (window.AAKAR_VER ? window.AAKAR_VER() : '') + ' OBJ (millimetres, Z up)\nmtllib model.mtl\n', mtl = '# Aakar ' + (window.AAKAR_VER ? window.AAKAR_VER() : '') + ' materials\n', base = 1; const done = new Set();
     objs.forEach((ob, i) => {
       const mn = 'm_' + ob.color.map(v => Math.round(v * 255)).join('_') + (ob.opacity < 1 ? '_t' : '');
       if (!done.has(mn)) { done.add(mn); mtl += `newmtl ${mn}\nKd ${ob.color.map(v => v.toFixed(4)).join(' ')}\nd ${(ob.opacity == null ? 1 : ob.opacity).toFixed(3)}\n\n`; }
@@ -22626,7 +22637,7 @@ precision mediump float; void main(){}`;
     if (v.fmt === 'prism' || v.fmt === 'aakar') {
       const json = window.aakSer ? window.aakSer(st.doc) : F.serialize(st.doc);
       res = (v.fmt === 'aakar' && window.AakarFile) ? await window.AakarFile.write(base, json, { key: w, as: true }) : await writeFile(base + '.aakar.json', json, 'application/json', 'Aakar project');
-      if (res.ok && w) { w.name = base; w.saved = json; w.dirty = false; if (W.render) W.render(); document.title = base + ' — Aakar 8.5'; }
+      if (res.ok && w) { w.name = base; w.saved = json; w.dirty = false; if (W.render) W.render(); document.title = base + ' — Aakar ' + (window.AAKAR_VER ? window.AAKAR_VER() : ''); }
     } else {
       const ex = P.hooks.stepExtras ? P.hooks.stepExtras() : { solids: [], surfaces: [] };
       const bs = st.bodies.filter(b => b.visible !== false).map(b => ({ name: b.name, solid: b.solid })).concat(ex.solids || []);
@@ -40308,7 +40319,7 @@ struct BOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
       mats.push({ name: name + ' material', pbrMetallicRoughness: { baseColorFactor: [col[0], col[1], col[2], 1], metallicFactor: 0.1, roughnessFactor: 0.6 } }); meshes.push({ name, primitives: [{ attributes: { POSITION: ap, NORMAL: an }, material: mats.length - 1, mode: 4 }] }); nodes.push({ name, mesh: meshes.length - 1 });
     });
     if (!meshes.length) throw new Error('There are no solids to export');
-    const json = { asset: { version: '2.0', generator: 'Aakar 1.0' }, scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, materials: mats, accessors, bufferViews: views, buffers: [{ byteLength: off }] };
+    const json = { asset: { version: '2.0', generator: 'Aakar ' + (window.AAKAR_VER ? window.AAKAR_VER() : '') }, scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, materials: mats, accessors, bufferViews: views, buffers: [{ byteLength: off }] };
     let js = new TextEncoder().encode(JSON.stringify(json)); const jPad = (4 - js.length % 4) % 4; if (jPad) { const t = new Uint8Array(js.length + jPad); t.set(js); t.fill(0x20, js.length); js = t; }
     const bPad = (4 - off % 4) % 4, binLen = off + bPad, total = 12 + 8 + js.length + 8 + binLen, out = new Uint8Array(total), dv = new DataView(out.buffer);
     dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, total, true); dv.setUint32(12, js.length, true); dv.setUint32(16, 0x4E4F534A, true); out.set(js, 20);
@@ -44009,7 +44020,7 @@ const SurfPath = (function () {
     const AK = G.AakarKernel;
     if (AK) {
       AK.construct = A; if (AK.kernel) AK.kernel.construct = A;
-      AK.version = '1.5.0'; if (AK.kernel) AK.kernel.version = '1.5.0';
+      if (!AK.version) AK.version = '1.5.0'; if (AK.kernel && !AK.kernel.version) AK.kernel.version = AK.version;   // keep the kernel's own version (it was overwritten with 1.5.0)
       A.selfTest = function () {
         const T = [], t = (n, c) => T.push({ name: n, ok: !!c }), near = (a, b, e) => Math.abs(a - b) <= (e || 1e-9), nv = (a, b) => V.dist(a, b) <= 1e-9;
         t('plane offset', nv(A.planeOffset(A.stdPlane('XY'), 7).o, [0, 0, 7]));
@@ -48281,7 +48292,7 @@ const SurfPath = (function () {
       '<div class="tabs">' + [['general', 'gear', 1], ['units', 'ruler', 2], ['orientation', 'axes', 3], ['graphics', 'mon', 4], ['sketch', 'pen', 5]].map(function (t) { return '<button type="button" class="tab" data-tab="' + t[0] + '">' + ICO[t[1]] + '<span data-t="' + t[2] + '"></span></button>'; }).join('') + '</div>' +
       '<div class="body">' +
       /* general */
-      '<section class="pane" data-pane="general"><h3>About</h3><div class="card" style="max-width:640px;margin-bottom:6px"><div class="row"><div class="lb">Aakar version<small>The version is shown only here.</small></div><span id="aakVer" style="position:static;display:inline-block;font:700 16px system-ui,sans-serif;color:#fff;padding:0 6px">1.0.0</span></div></div><h3>Tool tips</h3><div class="card" style="max-width:640px;margin-bottom:6px"><div class="row"><div class="lb">Show a short description when you hover over a tool<small>Name, what it does and the first steps. The full guide is in the Aakar tool documentation PDF.</small></div><button type="button" class="sw" data-toggle="tooltips" aria-label="Tool tips"></button></div></div><h3 style="margin-top:18px">Toolbar</h3><div class="card" style="max-width:640px;margin-bottom:6px"><div class="row"><div class="lb">Compact toolbar: tool groups as drop-down menus<small>Each group is one button. Hover it or click it to open its tools; the button shows the tool you used last. Turn off to get the full wide ribbon with every tool visible.</small></div><button type="button" class="sw" data-toggle="cgrp" aria-label="Compact toolbar"></button></div></div><div class="card" style="max-width:640px;margin-top:8px"><div class="row"><div class="lb">Instant3D handles (legacy)<small>Off by default: double-click a feature in the timeline to edit it with the card (drag, type, Up to a face / edge / point, Through all). Turn on and reload to bring the old Instant3D button back.</small></div><button type="button" class="sw" data-toggle="instant3d" aria-label="Instant3D handles"></button></div></div><h3 style="margin-top:18px">Language</h3><p class="sub">Choose the interface language. Titles, tabs and buttons of this window and the sketch plane picker change now; the rest of Aakar is still English while translation is rolled out.</p>' +
+      '<section class="pane" data-pane="general"><h3>About</h3><div class="card" style="max-width:640px;margin-bottom:6px"><div class="row"><div class="lb">Aakar version<small>The version is shown only here.</small></div><span id="aakVer" style="position:static;display:inline-block;font:700 16px system-ui,sans-serif;color:#fff;padding:0 6px">' + (window.AAKAR_VER ? window.AAKAR_VER() : '') + '</span></div></div><h3>Tool tips</h3><div class="card" style="max-width:640px;margin-bottom:6px"><div class="row"><div class="lb">Show a short description when you hover over a tool<small>Name, what it does and the first steps. The full guide is in the Aakar tool documentation PDF.</small></div><button type="button" class="sw" data-toggle="tooltips" aria-label="Tool tips"></button></div></div><h3 style="margin-top:18px">Toolbar</h3><div class="card" style="max-width:640px;margin-bottom:6px"><div class="row"><div class="lb">Compact toolbar: tool groups as drop-down menus<small>Each group is one button. Hover it or click it to open its tools; the button shows the tool you used last. Turn off to get the full wide ribbon with every tool visible.</small></div><button type="button" class="sw" data-toggle="cgrp" aria-label="Compact toolbar"></button></div></div><div class="card" style="max-width:640px;margin-top:8px"><div class="row"><div class="lb">Instant3D handles (legacy)<small>Off by default: double-click a feature in the timeline to edit it with the card (drag, type, Up to a face / edge / point, Through all). Turn on and reload to bring the old Instant3D button back.</small></div><button type="button" class="sw" data-toggle="instant3d" aria-label="Instant3D handles"></button></div></div><h3 style="margin-top:18px">Language</h3><p class="sub">Choose the interface language. Titles, tabs and buttons of this window and the sketch plane picker change now; the rest of Aakar is still English while translation is rolled out.</p>' +
       '<div class="tiles">' + LANGS.map(function (l) { return '<button type="button" class="tile lang" data-set="language" data-val="' + l[0] + '"><b>' + l[1] + '</b><small>' + l[2] + '</small></button>'; }).join('') + '</div></section>' +
       /* units */
       '<section class="pane" data-pane="units"><h3>Units</h3><p class="sub">Default unit for lengths you type in.</p><div class="tiles">' +
@@ -64243,6 +64254,7 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
   function close() { if (el) el.style.display = 'none'; }
   function toggle() { if (el && el.style.display !== 'none') close(); else open(); }
   window.AakarCalc2 = { open: open, close: close, toggle: toggle, evaluate: evaluate };
+  window.AAKAR_CALC = { toggle: toggle, open: open };
   window.addEventListener('keydown', function (e) { if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyC') { e.preventDefault(); toggle(); } }, true);
   function addBtn() { if (document.getElementById('aakCalcBtn')) return true; var pref = Array.prototype.find.call(document.querySelectorAll('button'), function (b) { return b.offsetParent && /^\s*Preferences\s*$/.test(b.textContent); }); if (!pref) return false; var b = document.createElement('button'); b.id = 'aakCalcBtn'; b.type = 'button'; b.className = pref.className; var cs = getComputedStyle(pref); ['background', 'color', 'border', 'borderRadius', 'padding', 'font', 'height', 'marginRight'].forEach(function (k) { b.style[k] = cs[k]; }); b.style.cursor = 'pointer'; b.title = 'Calculator (Alt+C): arithmetic with units, history, put the result into a field'; b.textContent = 'Calc'; b.addEventListener('click', toggle); pref.parentNode.insertBefore(b, pref); return true; }
   var tries = 0, iv = setInterval(function () { if (addBtn() || ++tries > 60) clearInterval(iv); }, 500);
@@ -69338,7 +69350,7 @@ new MutationObserver(later).observe(document.documentElement,{childList:true,sub
       try {
         if (res && res.ok && res.name) {
           var W = window.CAD && CAD.v8 && CAD.v8.windows, k = opts && opts.key, w = (k && k.doc && k.name !== undefined) ? k : (W && W.W.active);
-          if (W && w) { var nm = String(res.name).replace(/\.(aakar\.json|prism\.json|aakar|prism|json)$/i, '').trim(); if (nm && nm !== w.name) { w.name = nm; try { if (w.doc) w.doc.name = nm; } catch (e1) { /* ignore */ } W.render(); if (w === W.W.active) document.title = nm + ' — Aakar 8'; } }
+          if (W && w) { var nm = String(res.name).replace(/\.(aakar\.json|prism\.json|aakar|prism|json)$/i, '').trim(); if (nm && nm !== w.name) { w.name = nm; try { if (w.doc) w.doc.name = nm; } catch (e1) { /* ignore */ } W.render(); if (w === W.W.active) document.title = nm + ' — Aakar ' + (window.AAKAR_VER ? window.AAKAR_VER() : ''); } }
         }
       } catch (e) { /* ignore */ }
       return res;
@@ -69477,7 +69489,7 @@ window.AAKAR_VERSION = '1.0.0';
 .akp-ib:hover{background:var(--s-hover,#2B3038);color:var(--s-text,#E4E7EB)}
 
 /* ===== Simple (desktop) ===== */
-#akpMenus,#akpQuick,#akpSearch,#akpGear,#akpNav{display:none}
+#akpMenus,#akpQuick,#akpSearch,#akpGear,#akpNav,#akpDesigners{display:none}
 body.akp #akpMenus{display:flex!important;align-items:center;margin-left:4px}
 body.akp #akpMenus button{height:28px;padding:0 9px;border:0;background:none;border-radius:5px;color:var(--s-text2);font:12px Inter,"Segoe UI",system-ui,sans-serif;cursor:pointer}
 body.akp #akpMenus button:hover,body.akp #akpMenus button.on{background:var(--s-hover);color:var(--s-text)}
@@ -69659,6 +69671,14 @@ body.sk-touch.sk-simple .akt-ft .akt-more{margin-left:auto;font-style:normal;col
 body.sk-touch.sk-simple .akt-ft:active,body.sk-touch.sk-simple .akt-ft.open{background:var(--s-hover)}
 body.sk-touch.sk-simple .akt-ft.on{background:var(--s-acc-soft,rgba(59,130,246,.18));color:var(--s-acc)}
 body.sk-touch.sk-simple .akt-ft.on svg{stroke:var(--s-acc)}
+
+/* Designers in the top bar (Simple and touch) */
+body.akp #akpDesigners{display:inline-flex!important;align-items:center;gap:6px;height:28px;padding:0 10px;margin-right:6px;border:1px solid var(--s-border);border-radius:8px;background:transparent;color:var(--s-text);font:500 12.5px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+body.akp #akpDesigners:hover{background:var(--s-hover)}
+body.akp #akpDesigners svg{stroke:currentColor;fill:none}
+body.sk-touch.sk-simple #aktTop .akt-dsg{width:auto;padding:0 12px;gap:6px;display:inline-flex;align-items:center;font:500 13px Inter,system-ui,sans-serif}
+body.sk-touch.sk-simple.akt-phone #aktTop .akt-dsg span{display:none}
+body.sk-touch.sk-simple.akt-phone #aktTop .akt-dsg{padding:0;width:44px;justify-content:center}
 </style>
 <script id="akp-shell">
 /* Aakar · interface shell
@@ -69682,7 +69702,7 @@ body.sk-touch.sk-simple .akt-ft.on svg{stroke:var(--s-acc)}
     multi: 'M4 4h7v7H4zM13 13h7v7h-7zM16 4h4v4h-4zM4 16h4v4H4z', lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z', fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
     home: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', persp: 'M3 7l6-3 12 3-6 3zM3 7v10l12 3V10M21 7v10l-6 3', views: 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
     section: 'M4 8l8-4 8 4v8l-8 4-8-4zM3 12h18', measure: 'M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2', wheel: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8',
-    focus: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M9 9h6v6H9z', chev: 'M6 9l6 6 6-6', close: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', orbit: 'M4 12a8 3.5 0 1 0 16 0a8 3.5 0 1 0-16 0M12 4v16'
+    focus: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M9 9h6v6H9z', stairs: 'M3 20h5v-4h4v-4h4V8h5M3 20V4', chev: 'M6 9l6 6 6-6', close: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', orbit: 'M4 12a8 3.5 0 1 0 16 0a8 3.5 0 1 0-16 0M12 4v16'
   };
   var svg = function (k, s) { return '<svg viewBox="0 0 24 24" width="' + (s || 18) + '" height="' + (s || 18) + '" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[k] + '"/></svg>'; };
 
@@ -69720,6 +69740,15 @@ body.sk-touch.sk-simple .akt-ft.on svg{stroke:var(--s-acc)}
     return on;
   }
 
+  /* Designers (Stair Studio, cabinets, jigs, templates, drives, linkages, CNC paths): open it directly, so it works
+     even when the app's own top-bar button was never made (it is only added next to a visible Preferences button) */
+  function designers() {
+    var D = window.AAKAR_DESIGNERS;
+    if (D && typeof D.open === 'function') return { click: function () { D.open(); } };
+    return find('aakDsgBtn');
+  }
+  function openDesigners() { var d = designers(); if (d) d.click(); }
+
   /* ---------- one menu model for the desktop title bar and the touch drawer ---------- */
   var MENUS = [
     ['File', [['New', 'tb-new'], ['Open…', 'tb-open'], ['Save', 'tb-save'], ['Save as…', 'tb-x85saveas'], null, ['Import ▸', 'tb-fold_Import'], ['Export ▸', 'tb-fold_Export'], null,
@@ -69733,7 +69762,7 @@ body.sk-touch.sk-simple .akt-ft.on svg{stroke:var(--s-acc)}
     ['Tools', [['Search commands', x855(/^Search/)], ['All tools…', x855(/^All other tools/)], null,
       ['Measurements table…', function () { return window.AAKAR_MTABLE ? { click: window.AAKAR_MTABLE.open } : null; }],
       ['Measuring tool (REEKON, keyboard mode)…', function () { return window.AAKAR_MEASURE ? { click: window.AAKAR_MEASURE.panel } : null; }], ['Measure', 'tb-x10meas'], ['Section', 'tb-x10sec'], ['Parameters', 'tb-x10par'], null,
-      ['Calculator', 'aakCalcBtn'], ['Designers', 'aakDsgBtn'], ['Model scale', 'akScaleMenu'], ['Macros', 'tb-ikmacro'], ['Render', 'tb-v8render'], null, ['Record an issue', 'aakRecBtn']]],
+      ['Calculator', function () { var c = window.AAKAR_CALC; return c && c.toggle ? { click: c.toggle } : find('aakCalcBtn'); }], ['Designers (Stair Studio, cabinets, jigs…)', designers], ['Model scale', 'akScaleMenu'], ['Macros', 'tb-ikmacro'], ['Render', 'tb-v8render'], null, ['Record an issue', 'aakRecBtn']]],
     ['Help', [['Help', 'tb-help'], ['Tutorials and lessons', function () { return $('#wsPills button[data-ws="learn"]'); }], ['Examples ▸', 'tb-uni_Examples'], ['Demos ▸', 'tb-fold_Demos'], null, ['Preferences', 'aakar-pref-safe-btn']]]
   ];
   function resolve(t) { return typeof t === 'function' ? t : function () { return find(t); }; }
@@ -69781,11 +69810,13 @@ body.sk-touch.sk-simple .akt-ft.on svg{stroke:var(--s-acc)}
     var q = h('div', '', ''); q.id = 'akpQuick';
     [['undo', 'tb-undo', 'Undo'], ['redo', 'tb-redo', 'Redo']].forEach(function (x) { var b = h('button', 'akp-ib', svg(x[0], 16)); b.type = 'button'; b.title = x[2]; b.setAttribute('aria-label', x[2]); b.addEventListener('click', function () { press(x[1]); }); q.appendChild(b); });
     m.after(q);
+    var ds = h('button', '', svg('stairs', 15) + '<span>Designers</span>'); ds.id = 'akpDesigners'; ds.type = 'button';
+    ds.title = 'Designers: Stair Studio, cabinets, jigs, templates, drives, linkages, CNC paths (Alt+D)'; ds.addEventListener('click', openDesigners);
     var s = h('button', '', svg('search', 14) + '<span>Search commands</span><kbd>Ctrl K</kbd>'); s.id = 'akpSearch'; s.type = 'button';
     s.addEventListener('click', function () { var t = x855(/^Search/)(); if (t) press(t, s); });
     var g = h('button', 'akp-ib', svg('gear', 16)); g.id = 'akpGear'; g.type = 'button'; g.title = 'Preferences'; g.setAttribute('aria-label', 'Preferences');
     g.addEventListener('click', function () { press('aakar-pref-safe-btn'); });
-    var sk = $('#skBtn', row1); if (sk) { row1.insertBefore(s, sk); row1.insertBefore(g, sk.nextSibling); } else { row1.appendChild(s); row1.appendChild(g); }
+    var sk = $('#skBtn', row1); if (sk) { row1.insertBefore(ds, sk); row1.insertBefore(s, sk); row1.insertBefore(g, sk.nextSibling); } else { row1.appendChild(ds); row1.appendChild(s); row1.appendChild(g); }
     buildNav();
   }
   function buildNav() {
@@ -69869,6 +69900,7 @@ body.sk-touch.sk-simple .akt-ft.on svg{stroke:var(--s-acc)}
       '<div id="aktSub" role="tablist"></div><span class="akt-sp"></span>' +
       '<button type="button" class="akt-ib" data-p="tb-undo" aria-label="Undo">' + svg('undo', 20) + '</button>' +
       '<button type="button" class="akt-ib" data-p="tb-redo" aria-label="Redo">' + svg('redo', 20) + '</button>' +
+      '<button type="button" class="akt-ib akt-dsg" id="aktDesigners" aria-label="Designers" title="Designers: Stair Studio, cabinets, jigs, templates…">' + svg('stairs', 20) + '<span>Designers</span></button>' +
       '<button type="button" class="akt-ib" id="aktSearch" aria-label="Search commands">' + svg('search', 20) + '</button>' +
       '<button type="button" class="akt-ib" id="aktFocus" aria-label="Focus: hide the tools">' + svg('focus', 20) + '</button>';
     body.appendChild(top);
@@ -69878,6 +69910,7 @@ body.sk-touch.sk-simple .akt-ft.on svg{stroke:var(--s-acc)}
       openSheet('Workspace', function (sc) { $$('#wsPills button[data-ws]').forEach(function (b) { var c = h('button', 'akp-mi', '<span>' + b.textContent.trim() + '</span>' + (b.classList.contains('on') ? '<i class="on"></i>' : '')); c.type = 'button'; c.addEventListener('click', function () { closeSheet(); press(b); }); sc.appendChild(c); }); }, 'left');
     });
     $$('#aktTop [data-p]').forEach(function (b) { b.addEventListener('click', function () { press(b.dataset.p); }); });
+    $('#aktDesigners', top).addEventListener('click', openDesigners);
     $('#aktSearch').addEventListener('click', function () { var t = x855(/^Search/)(); if (t) press(t, $('#aktSearch')); });
     $('#aktFocus').addEventListener('click', function () { body.classList.toggle('akt-focus'); setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 30); });
 

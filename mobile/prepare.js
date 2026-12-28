@@ -5,7 +5,8 @@ const root = path.resolve(__dirname, '..'), app = path.join(root, 'app'), www = 
 const run = (c) => { console.log('> ' + c); cp.execSync(c, { cwd: __dirname, stdio: 'inherit' }); };
 
 const html = fs.readFileSync(path.join(app, 'index.html'), 'utf8');
-const m = html.match(/<title>\s*Aakar\s+(\d+(?:\.\d+){1,3})/i);
+// the one app version: <meta name="aakar-version"> (same as the title, Preferences, package.json and the Windows build)
+const m = html.match(/<meta[^>]+name=["']aakar-version["'][^>]+content=["']v?(\d+(?:\.\d+){1,3})/i) || html.match(/<title>\s*Aakar\s+(\d+(?:\.\d+){1,3})/i);
 const version = process.env.APP_VERSION || (m ? m[1] : '1.0.0');
 const parts = version.split('.').map((x) => parseInt(x, 10) || 0);
 const code = Number(process.env.VERSION_CODE) || (parts[0] * 1000000 + (parts[1] || 0) * 10000 + (parts[2] || 0) * 100 + (parts[3] || 0));

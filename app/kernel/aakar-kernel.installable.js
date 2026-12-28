@@ -527,7 +527,7 @@ function mkPolyh(verts, faces) {
   } };
 }
 /** cylinder (rt === r) or frustum / cone (rt < r, rt may be 0), axis +z, base on z = 0 */
-function mkCone(r, rt, h) {
+function mkCone(r, rt, h, segs) {
   const apex = rt < 1e-12 * Math.max(r, 1);
   const k = ((apex ? 0 : rt) - r) / h;
   const bot = new Plane(frame([0, 0, 0], [0, 0, -1], [1, 0, 0]));
@@ -542,7 +542,7 @@ function mkCone(r, rt, h) {
   } else sideF = new Face(side, false, [[{ edge: eb, fwd: true }]]);
   const body = new Body(topF ? [botF, topF, sideF] : [botF, sideF]);
   return { body, inside: (p) => p[2] >= 0 && p[2] <= h && Math.hypot(p[0], p[1]) <= r + k * p[2], tess: (res) => {
-    const n = circleSegs(Math.max(r, rt), resTol(res, Math.max(r, rt)), res.minN), B = ring([0, 0], r, 0, n), o = [];
+    const n0 = circleSegs(Math.max(r, rt), resTol(res, Math.max(r, rt)), res.minN), n = segs && segs > n0 ? segs + (segs % 2) : n0, B = ring([0, 0], r, 0, n), o = [];
     for (let i = 0; i < n; i++) o.push({ pts: [[0, 0, 0], B[(i + 1) % n], B[i]], tag: botF });
     if (apex) { const A = [0, 0, h]; for (let i = 0; i < n; i++) o.push({ pts: [B[i], B[(i + 1) % n], A], tag: sideF }); }
     else {
@@ -1257,6 +1257,21 @@ AK._t = { Node, evaluate, toMesh, RES_EXACT, meshRes, soupVolume };
 
 /** point membership of a model node by the exact primitive definitions */
 function containsPoint(node, p) {
+  if (node.kind === 'brep') {   // an explicit B-rep (imported, or a healed result): majority of three ray casts through its tessellation
+    const ev = evaluate(node, RES_EXACT); if (!ev.soup) throw new Error('this body has no tessellation to test against');
+    const dirs = [[0.5773502691896258, 0.3141592653589793, 0.7547095802227720], [-0.2718281828459045, 0.8660254037844386, 0.4142135623730951], [0.1234567890123, -0.4472135954999579, 0.8854377448471490]].map((d) => V.mul(d, 1 / V.len(d)));
+    let votes = 0;
+    for (const d of dirs) {
+      let n = 0;
+      for (const t of ev.soup) {
+        const [a, b, c] = t.pts, e1 = V.sub(b, a), e2 = V.sub(c, a), pv = V.cross(d, e2), det = V.dot(e1, pv); if (Math.abs(det) < 1e-18) continue;
+        const tv = V.sub(p, a), u = V.dot(tv, pv) / det; if (u < 0 || u > 1) continue; const qv = V.cross(tv, e1), v = V.dot(d, qv) / det; if (v < 0 || u + v > 1) continue;
+        if (V.dot(e2, qv) / det > 0) n++;
+      }
+      if (n % 2) votes++;
+    }
+    return votes >= 2;
+  }
   if (node.kind === 'prim') return node.prim.inside(p);
   if (node.kind === 'xf') { const T = node.T, r = T.r, det = T.det(); const q = V.sub(p, T.t); const inv = [r[4] * r[8] - r[5] * r[7], r[2] * r[7] - r[1] * r[8], r[1] * r[5] - r[2] * r[4], r[5] * r[6] - r[3] * r[8], r[0] * r[8] - r[2] * r[6], r[2] * r[3] - r[0] * r[5], r[3] * r[7] - r[4] * r[6], r[1] * r[6] - r[0] * r[7], r[0] * r[4] - r[1] * r[3]].map(x => x / det); return containsPoint(node.child, [inv[0] * q[0] + inv[1] * q[1] + inv[2] * q[2], inv[3] * q[0] + inv[4] * q[1] + inv[5] * q[2], inv[6] * q[0] + inv[7] * q[1] + inv[8] * q[2]]); }
   const a = containsPoint(node.a, p), b = containsPoint(node.b, p);
@@ -1557,8 +1572,8 @@ const kernel = {
   name: 'AakarKernel', version: AK.version, isAakarKernel: true,
   // --- primitives (the placement convention matches the Aakar replay: box corner and cylinder / cone base on the origin, sphere centred on it)
   box: (w, d, h) => prim(mkBox(pos(w, 'width'), pos(d, 'depth'), pos(h, 'height'))),
-  cylinder: (r, h) => prim(mkCone(pos(r, 'radius'), r, pos(h, 'height'))),
-  cone: (r, rt, h) => prim(mkCone(pos(r, 'radius'), Math.max(0, num(rt || 0, 'top radius')), pos(h, 'height'))),
+  cylinder: (r, h, segs) => prim(mkCone(pos(r, 'radius'), r, pos(h, 'height'), segs)),
+  cone: (r, rt, h, segs) => prim(mkCone(pos(r, 'radius'), Math.max(0, num(rt || 0, 'top radius')), pos(h, 'height'), segs)),
   sphere: (r) => prim(mkSphere(pos(r, 'radius'))),
   faces: (h) => evalExact(h).body.faces.map((f) => ({ kind: f.surf.kind, o: f.surf.o.slice(), x: f.surf.x.slice(), z: f.surf.z.slice(), r: f.surf.r, R: f.surf.R, k: f.surf.k, rev: !!f.rev })),
   /** full boundary of every face (for direct editing): loops of coedges in traversal order, each { id, fwd, kind:'line'|'circle'|'poly', p0, p1 (in traversal order), c,n,r,a0,a1 (circle) }, plus the outward normal of planar faces */
@@ -2830,8 +2845,14 @@ G.AakarKernel = AK;
   const K = AK && AK.kernel; if (!K || K.hybrid) return;
   K.hybrid = function (primary, secondary, opts) {
     opts = opts || {}; const raw = secondary && secondary.raw; if (!primary || !secondary) throw new Error('hybrid kernel needs a primary and a secondary kernel');
-    const H = { name: 'AakarKernel + OpenCascade', isHybrid: true, primary, secondary, stats: { offloaded: 0, back: 0, foreign: 0, failed: 0 }, log: [] }, note = (s) => { H.log.push(s); if (H.log.length > 200) H.log.shift(); if (opts.onNote) { try { opts.onNote(s); } catch (e) { /* ignore */ } } };
+    const H = { name: 'AakarKernel + OpenCascade', isHybrid: true, primary, secondary, stats: { offloaded: 0, back: 0, foreign: 0, failed: 0, remembered: 0, routed: 0, msAakar: 0, msOcct: 0 }, log: [], policy: { booleans: opts.booleans || 'aakar-first' } }, note = (s) => { H.log.push(s); if (H.log.length > 200) H.log.shift(); if (opts.onNote) { try { opts.onNote(s); } catch (e) { /* ignore */ } } };
     const isF = (h) => !!(h && h.__foreign), F = (s) => ({ __foreign: true, s }), cache = new WeakMap(), rtol = opts.tol || 1e-6;
+    // efficiency: (1) a boolean AakarKernel already failed on is remembered by a signature of its operands (a regenerate builds new bodies, so identity is no use) and goes straight to OpenCascade next time,
+    // (2) policy.booleans = 'occt' sends every boolean of two exact bodies to OpenCascade, 'aakar-first' (default) tries AakarKernel first, (3) STEP conversions of a body are made once (cache), (4) time spent in each engine is counted.
+    const failMemo = new Set(), now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+    const sigOf = (op, a, b) => { try { const fc = (h) => { try { const i = primary.info ? primary.info(h) : null; return i && i.faces ? Object.keys(i.faces).reduce((q, k) => q + i.faces[k], 0) : 0; } catch (e) { return 0; } }; return op + '|' + fc(a) + ':' + Math.round(primary.volume(a) * 1e3) + '|' + fc(b) + ':' + Math.round(primary.volume(b) * 1e3); } catch (e) { return null; } };
+    H.setPolicy = (p) => { if (p && p.booleans) H.policy.booleans = p.booleans === 'occt' ? 'occt' : 'aakar-first'; return H.policy; };
+    H.forget = () => failMemo.clear();
     const toSec = (h) => { if (isF(h)) return h.s; let s = cache.get(h); if (!s) { s = secondary.stepImport(primary.stepExport(h)); cache.set(h, s); } return s; };
     const back = (s, op) => {   // OpenCascade result -> AakarKernel when it is analytic and agrees, else stays foreign
       try { const v = secondary.volume(s), p = primary.stepImport(secondary.stepExport(s)), pv = primary.volume(p); const vd = primary.validate ? primary.validate(p) : null;
@@ -2845,9 +2866,15 @@ G.AakarKernel = AK;
     const bool = (op, name) => (a, b) => {   // evaluated right away, so a failure is found here and not later in the app
       if (name === 'subtract' && !isF(a) && !isF(b) && K.nurbs && K.nurbs.cutExact && K.nurbs.isNurbs(a)) { const ex = K.nurbs.cutExact(a, b); if (ex) return ex; }
       if (!isF(a) && !isF(b) && K.nurbs && K.nurbs.boolExact && K.nurbs.isNurbs(a) && K.nurbs.isNurbs(b)) { const ex = K.nurbs.boolExact(op, a, b); if (ex) return ex; }
-      if (!isF(a) && !isF(b) && K.nurbs && (K.nurbs.isNurbs(a) || K.nurbs.isNurbs(b))) return offload(name, () => secondary[op](toSec(a), toSec(b)), 'AakarKernel has no booleans on freeform (NURBS) solids');
-      if (!isF(a) && !isF(b)) { try { const r = primary[op](a, b); primary.volume(r); return r; } catch (e) { return offload(name, () => secondary[op](toSec(a), toSec(b)), e); } }
-      H.stats.offloaded++; try { return back(secondary[op](toSec(a), toSec(b)), name); } catch (e) { H.stats.failed++; throw e; }
+      const timed = (eng, f) => { const t0 = now(); try { return f(); } finally { H.stats[eng] += now() - t0; } };
+      if (!isF(a) && !isF(b) && K.nurbs && (K.nurbs.isNurbs(a) || K.nurbs.isNurbs(b))) return timed('msOcct', () => offload(name, () => secondary[op](toSec(a), toSec(b)), 'AakarKernel has no booleans on freeform (NURBS) solids'));
+      if (!isF(a) && !isF(b)) {
+        const sig = sigOf(op, a, b);
+        if (H.policy.booleans === 'occt') { H.stats.routed++; H.stats.offloaded++; try { return timed('msOcct', () => back(secondary[op](toSec(a), toSec(b)), name)); } catch (e) { H.stats.failed++; note(name + ': OpenCascade failed (' + String(e.message || e).slice(0, 80) + ') - trying AakarKernel'); } }
+        else if (sig && failMemo.has(sig)) { H.stats.remembered++; try { return timed('msOcct', () => offload(name, () => secondary[op](toSec(a), toSec(b)), 'failed in AakarKernel before (remembered)')); } catch (e) { failMemo.delete(sig); } }
+        try { const r = timed('msAakar', () => { const q = primary[op](a, b); primary.volume(q); return q; }); return r; } catch (e) { if (sig) failMemo.add(sig); return timed('msOcct', () => offload(name, () => secondary[op](toSec(a), toSec(b)), e)); }
+      }
+      H.stats.offloaded++; try { return timed('msOcct', () => back(secondary[op](toSec(a), toSec(b)), name)); } catch (e) { H.stats.failed++; throw e; }
     };
     H.fuse = bool('fuse', 'union'); H.cut = bool('cut', 'subtract'); H.common = bool('common', 'intersect');
     // ---- measurements and output work on either kind of body
@@ -3081,6 +3108,7 @@ G.AakarKernel = AK;
   function edgePoints(spec, step) {
     if (spec.kind === 'line') { const a = spec.p0, b = spec.p1, n = Math.max(1, Math.ceil(len(sub(b, a)) / step)); return Array.from({ length: n + 1 }, (_, i) => add(a, mul(sub(b, a), i / n))); }
     if (spec.kind === 'circle') { const nn = mul(spec.n, 1 / len(spec.n)), x = len(cross(nn, [1, 0, 0])) > 0.1 ? mul(cross(nn, [1, 0, 0]), 1 / len(cross(nn, [1, 0, 0]))) : mul(cross(nn, [0, 1, 0]), 1 / len(cross(nn, [0, 1, 0]))), y = cross(nn, x), n = Math.max(24, Math.ceil(2 * Math.PI * spec.R / step)); return Array.from({ length: n + 1 }, (_, i) => { const a = 2 * Math.PI * i / n; return add(spec.c, add(mul(x, spec.R * Math.cos(a)), mul(y, spec.R * Math.sin(a)))); }); }
+    if (spec.kind === 'poly' && spec.pts && spec.pts.length > 1) { const out = []; for (let i = 0; i + 1 < spec.pts.length; i++) { const a = spec.pts[i], b = spec.pts[i + 1], n = Math.max(1, Math.ceil(len(sub(b, a)) / step)); for (let k = 0; k < n; k++) out.push(add(a, mul(sub(b, a), k / n))); } out.push(spec.pts[spec.pts.length - 1].slice()); return out; }
     throw new Error('this edge shape cannot be rounded in approximate mode');
   }
   /** round (fillet) the given edges of any closed body with radius r: convex edges by an opening, concave edges by a closing, both limited to a tube around the edges */
@@ -3102,6 +3130,31 @@ G.AakarKernel = AK;
         }
       });
       const F = combine(G, null, (i) => { const g = mask[i] - mr, opened = Fo[i] - r, closed = Fc[i] + r, removed = Math.max(FA[i], Math.min(opened, -g)), added = Math.max(closed, -FA[i], g); return Math.min(removed, added); });
+      return extract(F, G, 0);
+    });
+  }
+
+  /** variable-radius round of curved or straight edges of ANY closed body (approximate, signed-distance field): the radius changes linearly with the arc length from r0 at the start of each edge to r1 at its end.
+   *  specs: { kind:'line', p0, p1 } | { kind:'circle', c, n, R } | { kind:'poly', pts:[[x,y,z],...] }; accuracy about one grid cell; the result is flagged approximate. */
+  function filletVariable(h, specs, r0, r1, o) {
+    if (!(r0 > 0 && r1 > 0)) throw new Error('fillet radii must be positive'); const M = triangles(h, (o && o.tol) || 2e-4), rmax = Math.max(r0, r1), rmin = Math.min(r0, r1), flat = Math.abs(r1 - r0) < 1e-9 * rmax, NL = flat ? 1 : Math.max(2, (o && o.levels) || 6);
+    return run('fillet', M, rmin * ((o && o.coarse) || 1), 2.5 * rmax, (G, hh) => {
+      const FA = fieldOf(M, G, 3 * rmax + 3 * hh), mr = 1.2 * rmax, mask = new Float32Array(G.N).fill(1e30), rad = new Float32Array(G.N), { nx, ny, nz, o: go } = G;
+      specs.forEach((sp) => {
+        let pp = edgePoints(sp, hh * 0.6), cum = [0]; for (let i = 1; i < pp.length; i++) cum.push(cum[i - 1] + len(sub(pp[i], pp[i - 1]))); const Ltot = cum[cum.length - 1] || 1, sb = Math.max(0, (sp.setback != null ? sp.setback : (o && o.setback)) || 0);
+        if (sb > 0) { if (!(2 * sb < Ltot)) throw new Error('the setback is longer than half the edge'); const keep = pp.map((_, i) => i).filter((i) => cum[i] >= sb && cum[i] <= Ltot - sb); pp = keep.map((i) => pp[i]); cum = keep.map((i) => cum[i]); }
+        const mn = [0, 1, 2].map((q) => Math.min(...pp.map((p) => p[q])) - mr), mx = [0, 1, 2].map((q) => Math.max(...pp.map((p) => p[q])) + mr);
+        const lo = [0, 1, 2].map((q) => Math.max(0, Math.floor((mn[q] - go[q]) / hh))), hi = [Math.min(nx - 1, Math.ceil((mx[0] - go[0]) / hh)), Math.min(ny - 1, Math.ceil((mx[1] - go[1]) / hh)), Math.min(nz - 1, Math.ceil((mx[2] - go[2]) / hh))];
+        for (let k = lo[2]; k <= hi[2]; k++) for (let j = lo[1]; j <= hi[1]; j++) for (let i = lo[0]; i <= hi[0]; i++) {
+          const id = (k * ny + j) * nx + i, c = [go[0] + i * hh, go[1] + j * hh, go[2] + k * hh]; let d = Infinity, bi = 0;
+          for (let q = 0; q < pp.length; q++) { const e = Math.hypot(c[0] - pp[q][0], c[1] - pp[q][1], c[2] - pp[q][2]); if (e < d) { d = e; bi = q; } }
+          if (d < mask[id]) { mask[id] = d; rad[id] = r0 + (r1 - r0) * (cum[bi] / Ltot); }
+        }
+      });
+      const levels = []; for (let l = 0; l < NL; l++) {
+        const rl = flat ? r0 : rmin + (rmax - rmin) * l / (NL - 1), Mi = extract(FA, G, -rl), Fo = fieldOf(Mi, G, 3 * rl + 3 * hh), Mc = extract(FA, G, rl), Fc = fieldOf(Mc, G, 3 * rl + 3 * hh);
+        levels.push(combine(G, null, (i) => { const g = mask[i] - 1.2 * rl, opened = Fo[i] - rl, closed = Fc[i] + rl, removed = Math.max(FA[i], Math.min(opened, -g)), added = Math.max(closed, -FA[i], g); return Math.min(removed, added); })); }
+      const F = combine(G, null, (i) => { if (mask[i] > 1e29 || NL === 1) return levels[0][i]; const t = Math.max(0, Math.min(1, (rad[i] - rmin) / (rmax - rmin))) * (NL - 1), a = Math.min(NL - 2, Math.floor(t)), f = t - a; return levels[a][i] * (1 - f) + levels[a + 1][i] * f; });
       return extract(F, G, 0);
     });
   }
@@ -3134,7 +3187,7 @@ G.AakarKernel = AK;
   const wrapA = (name, fn) => { const o = K[name]; if (typeof o !== 'function' || o.__meshWrapped) return; const w = function (h, ...a) { const i = h && approx.get(h); return i && i.props ? fn(i, h, ...a) : o.call(this, h, ...a); }; w.__meshWrapped = true; K[name] = w; };
   wrapA('volume', (i) => i.props.volume); wrapA('area', (i) => i.props.area); wrapA('massProps', (i) => i.props);
   wrapA('validate', (i) => ({ ok: !!i.closed, issues: i.closed ? [] : ['the approximate result is not closed'], counts: { faces: 0 }, approximate: true }));
-  K.meshops = { autoRound: false, fieldBoolean, offset, shell, fillet, boolean, isApprox: (h) => approx.get(h) || null, triangles, sdfOfMesh, extract, version: '1.5.0' };
+  K.meshops = { autoRound: false, fieldBoolean, offset, shell, fillet, filletVariable, boolean, isApprox: (h) => approx.get(h) || null, triangles, sdfOfMesh, extract, version: '1.5.0' };
   K.features = (K.features || []).concat(['approx-offset', 'approx-shell', 'approx-fillet', 'approx-nurbs-booleans']);
   void volOf;
 })(T.AakarKernel);
@@ -3879,6 +3932,664 @@ G.AakarKernel = AK;
   const oldMove = N.moveFace; N.moveFace = function (sol, idx, dist) { return isImp(sol) ? moveImported(sol, idx, dist) : oldMove.call(this, sol, idx, dist); };
   const oldDel = N.deleteFace; N.deleteFace = function (sol, idx) { return isImp(sol) ? null : oldDel.call(this, sol, idx); };
   AK.stepFree = K.stepFree = { read: readStep, has, moveImported };
+})(T.AakarKernel);
+
+// AakarKernel 1.11 - feature and query operations that were missing from the kernel API.
+// EXACT (built only from the exact booleans / transforms, so volumes are closed-form): mirror, split, patternLinear, patternCircular, hole (plain / counterbore /
+//   countersink / drill tip), interference.
+// QUERIES on the tessellation (points lie on the exact surfaces; exact for flat faces, error is the chord tolerance for curved ones, and every result says so):
+//   section, distance, closestPoint, raycast, faceArea / faceAreas, thickness.
+// EXCHANGE: stlExport (ASCII or binary).
+// Not done here (stated plainly): draft angle, variable-radius fillet, real (helical) threads, surface thicken, sewing of loose faces.
+(function (AK) {
+  'use strict';
+  const K = AK && AK.kernel; if (!K || K.split) return;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const len = (a) => Math.hypot(a[0], a[1], a[2]), unit = (a) => { const l = len(a); if (!(l > 0)) throw new Error('zero-length direction'); return mul(a, 1 / l); };
+  const need = (c, m) => { if (!c) throw new Error(m); };
+  const vec3 = (v, n) => { need(Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'number' && isFinite(x)), n + ' must be [x, y, z]'); return v; };
+  const diag = (h) => { const b = K.bbox(h); return Math.max(1e-9, len(sub(b.max, b.min))); };
+  /** rotation (row-major, columns X, Y, Z) taking the local z axis to w */
+  function frame(w) { const z = unit(w), u = Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = unit(cross(u, z)), y = cross(z, x); return { x, y, z, R: [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]] }; }
+  const place = (h, w, o) => K.transform(h, frame(w).R, o);
+
+  // ------------------------------------------------------------ mirror (a reflection: the kernel's transform keeps the outward normals outward)
+  K.mirror = (h, plane) => {
+    need(plane && plane.point && plane.normal, 'mirror needs { point, normal }'); const n = unit(vec3(plane.normal, 'normal')), p = vec3(plane.point, 'point'), d2 = 2 * dot(n, p);
+    const R = [1 - 2 * n[0] * n[0], -2 * n[0] * n[1], -2 * n[0] * n[2], -2 * n[1] * n[0], 1 - 2 * n[1] * n[1], -2 * n[1] * n[2], -2 * n[2] * n[0], -2 * n[2] * n[1], 1 - 2 * n[2] * n[2]];
+    return K.transform(h, R, mul(n, d2));
+  };
+
+  // ------------------------------------------------------------ split by a plane (exact): { above (on the side of the normal), below }
+  function halfSpace(h, point, normal, side) {
+    const b = K.bbox(h), c = mul(add(b.min, b.max), 0.5), S = 4 * (diag(h) + len(sub(c, point))) + 1, n = unit(normal), w = side > 0 ? n : mul(n, -1), f = frame(w);
+    const box = K.translate(K.box(S, S, S), [-S / 2, -S / 2, 0]); return K.transform(box, f.R, point);
+  }
+  K.split = (h, plane) => {
+    need(plane && plane.point && plane.normal, 'split needs { point, normal }'); const p = vec3(plane.point, 'point'), n = vec3(plane.normal, 'normal');
+    const above = K.common(h, halfSpace(h, p, n, +1)), below = K.common(h, halfSpace(h, p, n, -1)); K.volume(above); K.volume(below);
+    return { above, below, volumes: [K.volume(above), K.volume(below)] };
+  };
+  /** remove everything on one side of a plane */
+  K._hs = halfSpace; K._frame = frame;
+  K.trimPlane = (h, plane, keep) => K.common(h, halfSpace(h, vec3(plane.point, 'point'), vec3(plane.normal, 'normal'), keep === 'below' ? -1 : +1));
+
+  // ------------------------------------------------------------ patterns (exact unions of copies)
+  K.patternLinear = (h, dir, count, spacing, opts) => {
+    need(Number.isInteger(count) && count >= 1 && count <= 500, 'count must be an integer from 1 to 500'); need(spacing !== 0 && isFinite(spacing), 'spacing must be non-zero'); const d = unit(vec3(dir, 'direction'));
+    const copies = []; for (let i = 0; i < count; i++) copies.push(i === 0 ? h : K.translate(h, mul(d, spacing * i)));
+    if (opts && opts.copies) return copies; let r = copies[0]; for (let i = 1; i < copies.length; i++) { r = K.fuse(r, copies[i]); if (i % 4 === 0) K.volume(r); } return r;
+  };
+  K.patternCircular = (h, axisPoint, axisDir, count, totalAngle, opts) => {
+    need(Number.isInteger(count) && count >= 1 && count <= 500, 'count must be an integer from 1 to 500'); const ax = unit(vec3(axisDir, 'axis')), c = vec3(axisPoint, 'axis point');
+    const full = totalAngle === undefined || Math.abs(Math.abs(totalAngle) - 2 * Math.PI) < 1e-9, A = full ? 2 * Math.PI : totalAngle, step = full ? A / count : (count > 1 ? A / (count - 1) : 0);
+    const copies = []; for (let i = 0; i < count; i++) copies.push(i === 0 ? h : K.rotate(h, ax, step * i, c));
+    if (opts && opts.copies) return copies; let r = copies[0]; for (let i = 1; i < copies.length; i++) { r = K.fuse(r, copies[i]); if (i % 4 === 0) K.volume(r); } return r;
+  };
+
+  // ------------------------------------------------------------ hole wizard (exact): through / blind, counterbore, countersink, drill tip
+  K.holeTool = (spec) => {
+    need(spec && spec.d > 0, 'hole diameter must be positive'); const r = spec.d / 2, ext = Math.max(spec.d, 1), thru = spec.depth === undefined || spec.depth === 'thru';
+    const depth = thru ? (spec.through || 1e4) : spec.depth; need(thru || depth > 0, 'depth must be positive');
+    const parts = [K.translate(K.cylinder(r, depth + ext), [0, 0, -ext])];
+    if (spec.cbore) { need(spec.cbore.d > spec.d && spec.cbore.depth > 0, 'counterbore needs a larger diameter and a depth'); need(thru || spec.cbore.depth < depth, 'counterbore is deeper than the hole'); parts.push(K.translate(K.cylinder(spec.cbore.d / 2, spec.cbore.depth + ext), [0, 0, -ext])); }
+    if (spec.csink) { need(spec.csink.d > spec.d, 'countersink needs a larger diameter'); const ang = (spec.csink.angle || 90) * Math.PI / 180, hh = (spec.csink.d - spec.d) / 2 / Math.tan(ang / 2); need(thru || hh < depth, 'countersink is deeper than the hole');
+      parts.push(K.cone(spec.csink.d / 2, r, hh)); parts.push(K.translate(K.cylinder(spec.csink.d / 2, ext), [0, 0, -ext])); }
+    if (spec.tip && !thru) { const ang = (spec.tipAngle || 118) * Math.PI / 180, th = r / Math.tan(ang / 2); parts.push(K.translate(K.cone(r, 0, th), [0, 0, depth])); }
+    let t = parts[0]; for (let i = 1; i < parts.length; i++) t = K.fuse(t, parts[i]); return t;
+  };
+  /** point = where the axis meets the entry face, dir = drilling direction (into the material) */
+  K.hole = (h, spec) => {
+    need(spec && spec.point && spec.dir, 'hole needs { point, dir, d }'); const o = vec3(spec.point, 'point'), w = unit(vec3(spec.dir, 'dir')); if (spec.depth === undefined || spec.depth === 'thru') spec = Object.assign({}, spec, { through: 4 * diag(h) + 10 });
+    const r = K.cut(h, place(K.holeTool(spec), w, o)); K.volume(r); return r;
+  };
+
+  // ------------------------------------------------------------ interference (exact)
+  K.interference = (a, b) => { const c = K.common(a, b); let v = 0; try { v = K.volume(c); } catch (e) { v = 0; } return { volume: v, body: v > 1e-9 ? c : null, intersects: v > 1e-9 }; };
+
+  // ------------------------------------------------------------ tessellation queries
+  const meshCache = new WeakMap();
+  function M(h, rel) {
+    rel = rel || 1e-3; const key = rel, hit = meshCache.get(h); if (hit && hit.rel === key) return hit.m;
+    const m = K.mesh(h, diag(h) * rel), P = m.positions, I = m.indices, V = [], T = [], F = [];
+    for (let i = 0; i < P.length; i += 3) V.push([P[i], P[i + 1], P[i + 2]]); for (let i = 0; i < I.length; i += 3) { T.push([I[i], I[i + 1], I[i + 2]]); F.push(m.faces ? m.faces[i / 3] : 0); }
+    const out = { V, T, F, tol: diag(h) * rel, kinds: null }; try { out.kinds = K.faces(h).map((f) => f.kind); } catch (e) { /* imported bodies */ }
+    meshCache.set(h, { rel: key, m: out }); return out;
+  }
+  const triN = (m, t) => { const [a, b, c] = t; return cross(sub(m.V[b], m.V[a]), sub(m.V[c], m.V[a])); };
+  const exactFlat = (m) => !m.kinds || m.kinds.every((k) => k === 'plane');
+
+  // ---- cross-section by a plane: closed loops (oriented, holes negative) and the section area
+  K.section = (h, plane, rel) => {
+    need(plane && plane.point && plane.normal, 'section needs { point, normal }'); const n = unit(vec3(plane.normal, 'normal')), p = vec3(plane.point, 'point'), m = M(h, rel), D = m.V.map((v) => dot(sub(v, p), n));
+    const seg = new Map(), pt = new Map(), ek = (i, j) => i < j ? i + '_' + j : j + '_' + i;
+    const cr = (i, j) => { const k = ek(i, j); let q = pt.get(k); if (!q) { const t = D[i] / (D[i] - D[j]); q = add(m.V[i], mul(sub(m.V[j], m.V[i]), t)); pt.set(k, q); } return k; };
+    m.T.forEach((t) => { const s = t.map((i) => D[i] > 0); if (s[0] === s[1] && s[1] === s[2]) return; let from = null, to = null;
+      for (let e = 0; e < 3; e++) { const i = t[e], j = t[(e + 1) % 3]; if (s[e] === s[(e + 1) % 3]) continue; if (!s[e]) from = cr(i, j); else to = cr(i, j); }
+      if (from && to && from !== to) { if (!seg.has(from)) seg.set(from, []); seg.get(from).push(to); } });
+    const f = frame(n), to2 = (q) => { const d = sub(q, p); return [dot(d, f.x), dot(d, f.y)]; }, loops = [], used = new Set();
+    seg.forEach((outs, k0) => { outs.forEach((n0) => { const id0 = k0 + '>' + n0; if (used.has(id0)) return; const L = [k0]; let a = k0, b = n0, guard = 0, closed = false;
+      while (guard++ < 1e6) { used.add(a + '>' + b); if (b === k0) { closed = true; break; } L.push(b); const nx = (seg.get(b) || []).find((x) => !used.has(b + '>' + x)); if (nx === undefined) break; a = b; b = nx; }
+      if (closed && L.length >= 3) loops.push(L.map((k) => pt.get(k))); }); });
+    let tot = 0; const res = loops.map((L) => { let a = 0; for (let i = 0; i < L.length; i++) { const u = to2(L[i]), v = to2(L[(i + 1) % L.length]); a += u[0] * v[1] - v[0] * u[1]; } return { points: L, area: a / 2 }; });
+    res.forEach((r) => { tot += r.area; }); if (tot < 0) res.forEach((r) => { r.area = -r.area; r.points.reverse(); });
+    return { loops: res, area: Math.abs(tot), exact: exactFlat(m), tolerance: exactFlat(m) ? 0 : m.tol };
+  };
+
+  // ---- closest point on a triangle (Ericson) and closest points of two segments
+  function cpTri(p, a, b, c) {
+    const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a), d1 = dot(ab, ap), d2 = dot(ac, ap); if (d1 <= 0 && d2 <= 0) return a;
+    const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp); if (d3 >= 0 && d4 <= d3) return b; const vc = d1 * d4 - d3 * d2; if (vc <= 0 && d1 >= 0 && d3 <= 0) return add(a, mul(ab, d1 / (d1 - d3)));
+    const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp); if (d6 >= 0 && d5 <= d6) return c; const vb = d5 * d2 - d1 * d6; if (vb <= 0 && d2 >= 0 && d6 <= 0) return add(a, mul(ac, d2 / (d2 - d6)));
+    const va = d3 * d6 - d5 * d4; if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) return add(b, mul(sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
+    const den = 1 / (va + vb + vc); return add(a, add(mul(ab, vb * den), mul(ac, vc * den)));
+  }
+  function cpSeg(p1, q1, p2, q2) {
+    const d1 = sub(q1, p1), d2 = sub(q2, p2), r = sub(p1, p2), a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r), cl = (x) => Math.max(0, Math.min(1, x)); let s, t;
+    if (a <= 1e-30 && e <= 1e-30) return [p1, p2]; if (a <= 1e-30) { s = 0; t = cl(f / e); } else { const c = dot(d1, r); if (e <= 1e-30) { t = 0; s = cl(-c / a); } else {
+      const b = dot(d1, d2), den = a * e - b * b; s = den > 1e-30 ? cl((b * f - c * e) / den) : 0; t = (b * s + f) / e; if (t < 0) { t = 0; s = cl(-c / a); } else if (t > 1) { t = 1; s = cl((b - c) / a); } } }
+    return [add(p1, mul(d1, s)), add(p2, mul(d2, t))];
+  }
+  const triBox = (m) => m.T.map((t) => { const A = t.map((i) => m.V[i]); return [Math.min(A[0][0], A[1][0], A[2][0]), Math.min(A[0][1], A[1][1], A[2][1]), Math.min(A[0][2], A[1][2], A[2][2]), Math.max(A[0][0], A[1][0], A[2][0]), Math.max(A[0][1], A[1][1], A[2][1]), Math.max(A[0][2], A[1][2], A[2][2])]; });
+  const boxGap = (a, b) => { const dx = Math.max(0, a[0] - b[3], b[0] - a[3]), dy = Math.max(0, a[1] - b[4], b[1] - a[4]), dz = Math.max(0, a[2] - b[5], b[2] - a[5]); return Math.hypot(dx, dy, dz); };
+
+  /** point -> body: the closest point of the surface and the distance; `inside` from the exact containment test */
+  K.closestPoint = (h, p, rel) => {
+    vec3(p, 'point'); const m = M(h, rel); let best = Infinity, bp = null, bt = -1;
+    m.T.forEach((t, i) => { const q = cpTri(p, m.V[t[0]], m.V[t[1]], m.V[t[2]]), d = len(sub(q, p)); if (d < best) { best = d; bp = q; bt = i; } });
+    let inside = false; try { inside = !!K.contains(h, p); } catch (e) { /* no tessellation-based test */ }
+    return { point: bp, distance: best, inside, face: m.F[bt], exact: exactFlat(m), tolerance: exactFlat(m) ? 0 : m.tol };
+  };
+  /** body -> body minimum distance (0 when they touch or overlap) */
+  K.distance = (a, b, rel) => {
+    const A = M(a, rel), B = M(b, rel), bbA = triBox(A), bbB = triBox(B); let best = Infinity, pa = null, pb = null;
+    const consider = (p, q) => { const d = len(sub(p, q)); if (d < best) { best = d; pa = p; pb = q; } };
+    // seed with one pair so that the bounding-box pruning has a bound
+    consider(A.V[0], cpTri(A.V[0], B.V[B.T[0][0]], B.V[B.T[0][1]], B.V[B.T[0][2]]));
+    for (let i = 0; i < A.T.length; i++) {
+      const ta = A.T[i].map((k) => A.V[k]);
+      for (let j = 0; j < B.T.length; j++) {
+        if (boxGap(bbA[i], bbB[j]) >= best) continue; const tb = B.T[j].map((k) => B.V[k]);
+        for (let e = 0; e < 3; e++) { consider(ta[e], cpTri(ta[e], tb[0], tb[1], tb[2])); const q = cpTri(tb[e], ta[0], ta[1], ta[2]); consider(q, tb[e]); }
+        for (let e = 0; e < 3; e++) for (let g = 0; g < 3; g++) { const r = cpSeg(ta[e], ta[(e + 1) % 3], tb[g], tb[(g + 1) % 3]); consider(r[0], r[1]); }
+        if (best < 1e-12) break;
+      }
+      if (best < 1e-12) break;
+    }
+    let overlap = false; try { overlap = K.interference(a, b).intersects; } catch (e) { overlap = false; } if (!overlap && best > 1e-12) { try { overlap = !!K.contains(a, B.V[0]) || !!K.contains(b, A.V[0]); } catch (e) { /* ignore */ } }
+    if (overlap) { best = 0; }
+    const ex = exactFlat(A) && exactFlat(B); return { distance: best, pointA: overlap ? null : pa, pointB: overlap ? null : pb, overlap, exact: ex, tolerance: ex ? 0 : A.tol + B.tol };
+  };
+  /** ray -> every crossing with the surface, nearest first: { t, point, normal, face } */
+  K.raycast = (h, origin, dir, rel) => {
+    vec3(origin, 'origin'); const d = unit(vec3(dir, 'direction')), m = M(h, rel), hits = [];
+    m.T.forEach((t, i) => { const a = m.V[t[0]], e1 = sub(m.V[t[1]], a), e2 = sub(m.V[t[2]], a), pv = cross(d, e2), det = dot(e1, pv); if (Math.abs(det) < 1e-15) return; const inv = 1 / det, tv = sub(origin, a), u = dot(tv, pv) * inv; if (u < -1e-9 || u > 1 + 1e-9) return;
+      const qv = cross(tv, e1), v = dot(d, qv) * inv; if (v < -1e-9 || u + v > 1 + 1e-9) return; const tt = dot(e2, qv) * inv; if (tt < 0) return; hits.push({ t: tt, point: add(origin, mul(d, tt)), normal: unit(triN(m, t)), face: m.F[i] }); });
+    hits.sort((x, y) => x.t - y.t); const out = []; hits.forEach((x) => { if (!out.length || x.t - out[out.length - 1].t > 1e-9 * (1 + x.t)) out.push(x); }); return out;
+  };
+  /** area of one face (index as in K.faces) - exact for a flat face, the tessellated area (error ~ chord tolerance squared) for a curved one */
+  K.faceAreas = (h, rel) => { const m = M(h, rel || 1e-4), nf = Math.max(-1, ...m.F) + 1, A = new Array(nf).fill(0); m.T.forEach((t, i) => { A[m.F[i]] += len(triN(m, t)) / 2; }); return A; };
+  K.faceArea = (h, i, rel) => { const A = K.faceAreas(h, rel); need(i >= 0 && i < A.length, 'no such face'); const m = M(h, rel || 1e-4); return A[i]; };
+  /** smallest wall thickness: from every triangle a ray goes inward along the reverse normal, the first hit is the wall behind it (sampled - a lower bound only for sampled spots) */
+  K.thickness = (h, rel, opts) => {
+    const m = M(h, rel || 2e-3); let best = Infinity, at = null;
+    const maxS = (opts && opts.samples) || 1200, stp = Math.max(1, Math.ceil(m.T.length / maxS)); let nS = 0;
+    m.T.forEach((t, i) => { if (i % stp) return; nS++; const nn = triN(m, t), l = len(nn); if (l < 1e-18) return; const off = 1e-7 * diag(h), nrm = mul(nn, 1 / l), c = mul(add(add(m.V[t[0]], m.V[t[1]]), m.V[t[2]]), 1 / 3), o = sub(c, mul(nrm, off));
+      let bt = Infinity; for (let j = 0; j < m.T.length; j++) { if (j === i) continue; const u = m.T[j], a = m.V[u[0]], e1 = sub(m.V[u[1]], a), e2 = sub(m.V[u[2]], a), d = mul(nrm, -1), pv = cross(d, e2), det = dot(e1, pv); if (Math.abs(det) < 1e-15) continue;
+        const inv = 1 / det, tv = sub(o, a), uu = dot(tv, pv) * inv; if (uu < 0 || uu > 1) continue; const qv = cross(tv, e1), vv = dot(d, qv) * inv; if (vv < 0 || uu + vv > 1) continue; const tt = dot(e2, qv) * inv; if (tt > 1e-9 && tt + off < bt) bt = tt + off; }
+      if (bt < best) { best = bt; at = c; } });
+    return { min: best, at, exact: false, sampled: nS, tolerance: m.tol };
+  };
+
+  // ------------------------------------------------------------ STL export
+  K.stlExport = (h, opts) => {
+    opts = opts || {}; const m = M(h, opts.rel || 5e-4), name = (opts.name || 'aakar').replace(/[^\w.-]/g, '_');
+    if (opts.binary) { const out = new Uint8Array(84 + 50 * m.T.length), dv = new DataView(out.buffer); for (let i = 0; i < 80 && i < 'AakarKernel STL'.length; i++) out[i] = 'AakarKernel STL'.charCodeAt(i); dv.setUint32(80, m.T.length, true); let o = 84;
+      m.T.forEach((t) => { const nn = triN(m, t), l = len(nn) || 1, nr = mul(nn, 1 / l); [nr, m.V[t[0]], m.V[t[1]], m.V[t[2]]].forEach((v) => { for (let k = 0; k < 3; k++) { dv.setFloat32(o, v[k], true); o += 4; } }); dv.setUint16(o, 0, true); o += 2; }); return out; }
+    const L = ['solid ' + name]; m.T.forEach((t) => { const nn = triN(m, t), l = len(nn) || 1, nr = mul(nn, 1 / l); L.push(' facet normal ' + nr.map((x) => x.toExponential(6)).join(' '), '  outer loop');
+      t.forEach((i) => L.push('   vertex ' + m.V[i].map((x) => x.toExponential(6)).join(' '))); L.push('  endloop', ' endfacet'); }); L.push('endsolid ' + name); return L.join('\n');
+  };
+
+  K.features = (K.features || []).concat(['mirror-exact', 'split', 'pattern-linear', 'pattern-circular', 'hole-wizard', 'interference', 'section', 'distance', 'closest-point', 'raycast', 'face-area', 'thickness', 'stl-export']);
+  K.version = AK.version = '1.11.0';
+})(T.AakarKernel);
+
+// AakarKernel 1.12 - draft angle and variable-radius fillet.
+// DRAFT (exact): a flat face is tilted about the hinge line where it meets the neutral plane. The material between the old and the new plane is removed (angle > 0, the
+//   wall narrows along the pull direction) or added (angle < 0). The wedge is clipped by the flat neighbours of the face, so the result is made of booleans of planes only:
+//   volumes match closed forms to 1e-9. Limits: the face and all its neighbours must be flat, and the face must not face along the pull direction.
+// VARIABLE FILLET: a straight edge between two flat faces, radius changing linearly (optionally through a middle radius). The rolled surface is an oblique circular cone, which
+//   the kernel has no exact surface for yet, so the round is a faceted strip whose chord error is bounded by `tol` (default 0.2 % of the largest radius). The flat faces,
+//   the tangent lines and the end sections are exact. The result says so: node.__vfillet = { approx: true, tol, segments }.
+(function (AK) {
+  'use strict';
+  const K = AK && AK.kernel; if (!K || K.draft) return;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const len = (a) => Math.hypot(a[0], a[1], a[2]), unit = (a) => { const l = len(a); if (!(l > 0)) throw new Error('zero-length direction'); return mul(a, 1 / l); };
+  const PI_ = Math.PI, need = (c, m) => { if (!c) throw new Error(m); };
+  const rot = (v, k, a) => { const c = Math.cos(a), s = Math.sin(a); return add(add(mul(v, c), mul(cross(k, v), s)), mul(k, dot(k, v) * (1 - c))); };
+  const diag = (h) => { const b = K.bbox(h); return Math.max(1e-9, len(sub(b.max, b.min))); };
+
+  // ------------------------------------------------------------ draft angle
+  function planeRef(L, sel) {
+    let fl = null;
+    if (typeof sel === 'number') fl = L[sel];
+    else if (sel && sel.point && sel.normal) { const n = unit(sel.normal); fl = L.find((f) => f.kind === 'plane' && dot(f.n, n) > 1 - 1e-9 && Math.abs(dot(sub(sel.point, f.loops[0][0].p0), n)) < 1e-6); }
+    need(fl, 'face not found'); need(fl.kind === 'plane', 'draft needs a flat face');
+    const vs = []; fl.loops.forEach((l) => l.forEach((ce) => vs.push(ce.p0))); const c = mul(vs.reduce((a, v) => add(a, v), [0, 0, 0]), 1 / vs.length);
+    return { n: fl.n.slice(), o: fl.loops[0][0].p0.slice(), c, verts: vs };
+  }
+  function draftOne(cur, pl, ang, d, neutral) {
+    const L = K.faceLoops(cur), sc = diag(cur);
+    // the same plane again (indices changed after the previous face): nearest centre among the flat faces that lie on it
+    const cand = L.map((f, i) => ({ f, i })).filter((x) => x.f.kind === 'plane' && dot(x.f.n, pl.n) > 1 - 1e-9 && Math.abs(dot(sub(x.f.loops[0][0].p0, pl.o), pl.n)) < 1e-6 * sc + 1e-9);
+    need(cand.length, 'the face is no longer there'); const cen = (f) => { const vs = []; f.loops.forEach((l) => l.forEach((ce) => vs.push(ce.p0))); return mul(vs.reduce((a, v) => add(a, v), [0, 0, 0]), 1 / vs.length); };
+    cand.sort((a, b) => len(sub(cen(a.f), pl.c)) - len(sub(cen(b.f), pl.c))); const { f: fl, i } = cand[0];
+    const n = pl.n, t0 = cross(n, d); need(len(t0) > 1e-6, 'this face faces along the pull direction and cannot be drafted'); const t = unit(t0);
+    // hinge: face plane x neutral plane (neutral = the face corner farthest against the pull direction unless given)
+    const vs = []; fl.loops.forEach((l) => l.forEach((ce) => vs.push(ce.p0)));
+    let np = neutral; if (!np) { np = vs[0]; vs.forEach((v) => { if (dot(v, d) < dot(np, d)) np = v; }); }
+    const c = dot(n, d), no = dot(n, pl.o), dn = dot(d, np), det = 1 - c * c, a = (no - c * dn) / det, b = (dn - c * no) / det, q = add(mul(n, a), mul(d, b));
+    const A = Math.abs(ang); let n1 = rot(n, t, A), n2 = rot(n, t, -A); const np1 = (dot(n1, d) > dot(n2, d)) === (ang > 0) ? n1 : n2;    // angle > 0 leans toward the pull direction (narrows), angle < 0 leans away (widens)
+    const remove = ang > 0, nA = np1;
+    // neighbours (faces sharing an edge) must be flat
+    const ids = new Set(); fl.loops.forEach((l) => l.forEach((ce) => ids.add(ce.id))); const nb = [];
+    L.forEach((f, j) => { if (j === i) return; if (f.loops.some((l) => l.some((ce) => ids.has(ce.id)))) nb.push(f); });
+    nb.forEach((f) => need(f.kind === 'plane', 'draft needs flat neighbour faces (found a ' + f.kind + ')'));
+    const HS = K._hs; need(HS, 'kernel features missing');
+    let W = remove ? K.common(HS(cur, q, nA, +1), HS(cur, q, n, -1)) : K.common(HS(cur, q, n, +1), HS(cur, q, nA, -1));
+    nb.forEach((f) => { W = K.common(W, HS(cur, f.loops[0][0].p0, f.n, -1)); });
+    const res = remove ? K.cut(cur, W) : K.fuse(cur, W);
+    const v0 = K.volume(cur), v1 = K.volume(res); need(remove ? v1 < v0 - 1e-12 * v0 : v1 > v0 + 1e-12 * v0, 'the draft changed nothing (angle too small, or the face has no extent on the pull side)');
+    need(K.validate(res).ok, 'the drafted body failed validation'); const L2 = K.faceLoops(res);
+    const split = vs.some((v) => dot(v, d) < dot(np, d) - 1e-7 * sc);    // a neutral plane through the middle of the face leaves its lower part flat: the face splits in two
+    need(L2.length === L.length || (split && L2.length === L.length + 1), 'the draft changes the topology (the neighbours of the face are not simple flat sides)');
+    need(L2.some((f) => f.kind === 'plane' && dot(f.n, nA) > 1 - 1e-7), 'the drafted face was not found in the result');
+    return res;
+  }
+  /** spec: { faces: [index | {point, normal}], angle (degrees, > 0 narrows along the pull direction), pull: [x, y, z], neutral?: [x, y, z] } */
+  K.draft = (h, spec) => {
+    need(spec && Array.isArray(spec.faces) && spec.faces.length, 'draft needs { faces, angle, pull }'); need(Math.abs(spec.angle) > 1e-6 && Math.abs(spec.angle) < 45, 'angle must be 0 < |angle| < 45 degrees');
+    const d = unit(spec.pull || [0, 0, 1]), L = K.faceLoops(h), refs = spec.faces.map((s) => planeRef(L, s)); let cur = h;
+    refs.forEach((r) => { cur = draftOne(cur, r, spec.angle * Math.PI / 180, d, spec.neutral); });
+    return cur;
+  };
+
+  // ------------------------------------------------------------ variable-radius fillet on a straight edge between two flat faces
+  /** spec: { p0, p1, nA, nB (outward normals of the two faces), concave? (detected when omitted) }; radii r0 -> r1, optional middle radius opts.rm at opts.tm (0..1) */
+  K.filletVariableFaceted = (h, spec, r0, r1, opts) => {
+    opts = opts || {}; need(spec && spec.p0 && spec.p1 && spec.nA && spec.nB, 'needs { p0, p1, nA, nB }'); need(r0 > 0 && r1 > 0, 'radii must be positive');
+    const P0 = spec.p0, P1 = spec.p1, ed = sub(P1, P0), L = len(ed), dn = mul(ed, 1 / L), nA = unit(spec.nA), nB = unit(spec.nB), dg = diag(h);
+    need(Math.abs(dot(nA, nB)) < 1 - 1e-4, 'the faces are parallel: there is no edge between them to round'); let concave = spec.concave;
+    if (concave === undefined) {
+      const M = mul(add(P0, P1), 0.5), dl = 1e-4 * dg; let inA, inB; try { inA = K.contains(h, add(M, mul(sub(nA, nB), dl))); inB = K.contains(h, add(M, mul(sub(nB, nA), dl))); } catch (e) { throw new Error('cannot tell whether the edge is convex'); }
+      need(inA === inB, 'the edge is not a plain edge between two faces'); concave = !!inA;
+    }
+    let tA = unit(cross(nA, dn)), tB = unit(cross(nB, dn));
+    if (concave) { if (dot(tA, nB) < 0) tA = mul(tA, -1); if (dot(tB, nA) < 0) tB = mul(tB, -1); } else { if (dot(tA, nB) > 0) tA = mul(tA, -1); if (dot(tB, nA) > 0) tB = mul(tB, -1); }
+    const cg = dot(tA, tB), gam = Math.acos(Math.max(-1, Math.min(1, cg))); need(gam > 0.02 && gam < Math.PI - 0.02, 'the faces meet at too sharp or too flat an angle to round');
+    const bis = unit(add(tA, tB)), sweep = Math.PI - gam, rmax = Math.max(r0, r1, opts.rm || 0), tol = opts.tol || 0.002 * rmax, m = Math.max(6, Math.ceil(sweep / (2 * Math.acos(Math.max(0, 1 - tol / rmax))))), tm = opts.tm === undefined ? 0.5 : opts.tm;
+    const hasMid = opts.rm !== undefined && opts.rm > 0 && tm > 0.02 && tm < 0.98, st = hasMid ? [0, tm, 1] : [0, 1], R = (s) => hasMid ? (s <= tm ? r0 + (opts.rm - r0) * s / tm : opts.rm + (r1 - opts.rm) * (s - tm) / (1 - tm)) : r0 + (r1 - r0) * s;
+    const tlMax = rmax / Math.tan(gam / 2), ext = tlMax * 0.6 + rmax;
+    function section(s) {
+      const P = add(P0, mul(ed, s)), r = R(s), tl = r / Math.tan(gam / 2), cd = r / Math.sin(gam / 2), T1 = add(P, mul(tA, tl)), T2 = add(P, mul(tB, tl)), C = add(P, mul(bis, cd));
+      const u1 = mul(sub(T1, C), 1 / r), u2 = mul(sub(T2, C), 1 / r), sg = dot(cross(u1, u2), dn) > 0 ? 1 : -1, arc = [], dl = sweep / m, rho = Math.sqrt(dl / Math.sin(dl));
+      for (let j = 0; j <= m; j++) arc.push(add(C, mul(rot(u1, dn, sg * sweep * j / m), r * (j > 0 && j < m ? rho : 1))));     // interior points scaled so that the facets keep the area of the true arc
+      arc[0] = T1; arc[m] = T2;     // the end points are the exact tangent points
+      const apex = concave ? sub(P, mul(unit(add(nA, nB)), ext)) : add(P, mul(unit(add(nA, nB)), ext));
+      return { apex, arc };
+    }
+    const S = st.map(section), verts = [], idx = (k, j) => k * (m + 2) + j, faces = [];     // per station: apex + arc points (m + 1)
+    S.forEach((s) => { verts.push(s.apex); s.arc.forEach((p) => verts.push(p)); });
+    const tri = (a, b, c, hint) => { const n0 = cross(sub(verts[b], verts[a]), sub(verts[c], verts[a])), l = len(n0); if (l < 1e-14) return; let n = mul(n0, 1 / l); if (hint && dot(n, hint) < 0) n = mul(n, -1); faces.push({ loops: [[a, b, c]], n }); };
+    // end caps: fans from the apex
+    const last = S.length - 1;
+    for (let j = 0; j < m; j++) { tri(idx(0, 0), idx(0, 1 + j), idx(0, 2 + j), mul(dn, -1)); tri(idx(last, 0), idx(last, 1 + j), idx(last, 2 + j), dn); }
+    // sides: the polygon is apex, arc[0..m] (closed back to the apex); outward = e x dn with the orientation of the polygon
+    const poly0 = [S[0].apex].concat(S[0].arc), nw = poly0.reduce((acc, p, i) => add(acc, cross(p, poly0[(i + 1) % poly0.length])), [0, 0, 0]), og = dot(nw, dn) >= 0 ? 1 : -1;
+    for (let k = 0; k < last; k++) for (let i = 0; i <= m + 1; i++) {
+      const i2 = (i + 1) % (m + 2), a = idx(k, i), b = idx(k, i2), c = idx(k + 1, i2), d = idx(k + 1, i), e = sub(verts[b], verts[a]), hint = mul(cross(e, dn), og);
+      tri(a, b, c, hint); tri(a, c, d, hint);
+    }
+    const tool = K.polyhedron(verts, faces); need(K.volume(tool) > 0, 'could not build the rounding tool');
+    const node = concave ? K.fuse(h, tool) : K.cut(h, tool); const v0 = K.volume(h), v1 = K.volume(node);
+    need(concave ? v1 > v0 : v1 < v0, 'the rounding changed nothing'); need(K.validate(node).ok, 'the rounded body failed validation');
+    const kq = 1 / Math.tan(gam / 2) - (PI_ - gam) / 2; let expV = 0; for (let k = 0; k + 1 < st.length; k++) { const a0 = R(st[k]), b0 = R(st[k + 1]); expV += L * (st[k + 1] - st[k]) * (a0 * a0 + a0 * b0 + b0 * b0) / 3 * kq; }
+    need(Math.abs(Math.abs(v1 - v0) - expV) <= 0.03 * expV, 'the round does not fit: the radius is too large for these faces, or other geometry meets the edge ends');
+    node.__vfillet = { approx: true, tol, segments: m, concave, stations: st.length, gamma: gam };
+    return node;
+  };
+
+  // ------------------------------------------------------------ EXACT variable fillet (rolling ball)
+  // A ball of linearly changing radius rolling between two planes along a straight edge has its centre on a straight line, so the envelope is a RIGHT circular cone
+  // (a cylinder when the radius is constant) - an exact kernel surface. The tool is built like the constant-radius round: the corner is cut flat along the two tangent lines
+  // (a plane, exact), then the cap between that plane and the cone is added back (convex), or the flat fill is made and the cap is taken out of it (concave). The tool is
+  // extended past the edge ends and trimmed by the body itself, so edges that end at slanted faces work. A middle radius gives two cones.
+  // circumferential facets of the rolling-ball cone: only a small arc of it is used, so it is tessellated finely (several counts are tried: the boolean can be unlucky with one)
+  const filletVariableExact = (h, spec, r0, r1, opts, SEGS, clip) => {
+    opts = opts || {}; need(spec && spec.p0 && spec.p1 && spec.nA && spec.nB, 'needs { p0, p1, nA, nB }'); need(r0 > 0 && r1 > 0, 'radii must be positive');
+    const P0 = spec.p0, P1 = spec.p1, ed = sub(P1, P0), L = len(ed), dn = mul(ed, 1 / L), nA = unit(spec.nA), nB = unit(spec.nB), dg = diag(h), HS = K._hs; need(HS, 'kernel features missing');
+    need(Math.abs(dot(nA, nB)) < 1 - 1e-4, 'the faces are parallel'); let concave = spec.concave;
+    if (concave === undefined) {
+      const M = mul(add(P0, P1), 0.5), dl = 1e-4 * dg; let inA, inB; try { inA = K.contains(h, add(M, mul(sub(nA, nB), dl))); inB = K.contains(h, add(M, mul(sub(nB, nA), dl))); } catch (e) { throw new Error('cannot tell whether the edge is convex'); }
+      need(inA === inB, 'the edge is not a plain edge between two faces'); concave = !!inA;
+    }
+    let tA = unit(cross(nA, dn)), tB = unit(cross(nB, dn));
+    if (concave) { if (dot(tA, nB) < 0) tA = mul(tA, -1); if (dot(tB, nA) < 0) tB = mul(tB, -1); } else { if (dot(tA, nB) > 0) tA = mul(tA, -1); if (dot(tB, nA) > 0) tB = mul(tB, -1); }
+    const gam = Math.acos(Math.max(-1, Math.min(1, dot(tA, tB)))); need(gam > 0.02 && gam < Math.PI - 0.02, 'the faces meet at too sharp or too flat an angle to round');
+    const bis = unit(add(tA, tB)), sh = Math.sin(gam / 2), th = Math.tan(gam / 2), tm = opts.tm === undefined ? 0.5 : opts.tm;
+    const hasMid = opts.rm !== undefined && opts.rm > 0 && tm > 0.02 && tm < 0.98, kn = hasMid ? [0, tm, 1] : [0, 1], rad = hasMid ? [r0, opts.rm, r1] : [r0, r1], np = kn.length - 1, rmax = Math.max.apply(null, rad), rmin = Math.min.apply(null, rad);
+    const slope = (k) => (rad[k + 1] - rad[k]) / (kn[k + 1] - kn[k]);
+    const Rk = (k, s) => rad[k] + slope(k) * (s - kn[k]);              // radius on piece k (extrapolated outside it)
+    const Pt = (s) => add(P0, mul(ed, s)), cen = (k, s) => add(Pt(s), mul(bis, Rk(k, s) / sh)), T1 = (k, s) => add(Pt(s), mul(tA, Rk(k, s) / th)), T2 = (k, s) => add(Pt(s), mul(tB, Rk(k, s) / th));
+    // extension of the tool past the edge ends (in s units), keeping the radius positive
+    let mS = 0.5 * rmax / L; const s0 = slope(0), s1 = slope(np - 1); if (s0 > 1e-12) mS = Math.min(mS, 0.5 * rad[0] / s0); if (s1 < -1e-12) mS = Math.min(mS, 0.5 * rad[np] / -s1);
+    const slo = -mS, shi = 1 + mS, ext = (rmax / th) * 0.6 + rmax, ue = unit(add(nA, nB));
+    // ---- flat corner tool (convex: pushed outwards past the edge; concave: pushed into the material), stations at the radius knots
+    const st = [slo].concat(kn.slice(1, -1), [shi]), sgn = concave ? -1 : 1, verts = [], faces = [], pk = (i) => (i === 0 ? 0 : Math.min(i, np) - 1 >= 0 ? Math.min(i - 1, np - 1) : 0);
+    const stationPts = st.map((s, i) => { const k = i === 0 ? 0 : (i === st.length - 1 ? np - 1 : i - 1); return [add(Pt(s), mul(ue, sgn * ext)), T1(k, s), T2(k, s)]; });
+    // interior stations need the two pieces' points to agree (continuous radius): use the left piece for both, they are equal there
+    stationPts.forEach((q) => q.forEach((p) => verts.push(p)));
+    const tri = (a, b, c, hint) => { const n0 = cross(sub(verts[b], verts[a]), sub(verts[c], verts[a])), l = len(n0); if (l < 1e-14) return; let n = mul(n0, 1 / l); if (hint && dot(n, hint) < 0) n = mul(n, -1); faces.push({ loops: [[a, b, c]], n }); };
+    const lastS = st.length - 1, nw = stationPts[0].reduce((acc, p, i) => add(acc, cross(p, stationPts[0][(i + 1) % 3])), [0, 0, 0]), og = dot(nw, dn) >= 0 ? 1 : -1;
+    tri(0, 1, 2, mul(dn, -1)); tri(3 * lastS, 3 * lastS + 1, 3 * lastS + 2, dn);
+    for (let k = 0; k < lastS; k++) for (let i = 0; i < 3; i++) { const i2 = (i + 1) % 3, a = 3 * k + i, b = 3 * k + i2, c = 3 * (k + 1) + i2, d = 3 * (k + 1) + i, hint = mul(cross(sub(verts[b], verts[a]), dn), og); tri(a, b, c, hint); tri(a, c, d, hint); }
+    const Tri0 = K.polyhedron(verts, faces); need(K.volume(Tri0) > 0, 'could not build the flat corner tool');
+    // ---- end planes (concave rounds need them; found from the faces at the edge ends)
+    let endHS = null;
+    if (concave) {
+      const FL = K.faceLoops(h), pick = (P) => {
+        const c = FL.filter((f) => f.kind === 'plane' && f.loops.some((l) => l.some((ce) => len(sub(ce.p0, P)) < 1e-6 * dg + 1e-9)) && !(Math.abs(dot(f.n, nA)) > 1 - 1e-6 || Math.abs(dot(f.n, nB)) > 1 - 1e-6));
+        need(c.length === 1, 'a concave round needs exactly one flat end face at each end of the edge'); return c[0]; };
+      const e0 = pick(P0), e1 = pick(P1); endHS = (node) => K.common(K.common(node, HS(h, e0.loops[0][0].p0, e0.n, -1)), HS(h, e1.loops[0][0].p0, e1.n, -1));
+    }
+    // ---- cap pieces: cone (or cylinder) section on the edge side of the chord plane
+    // two neighbouring cones are both tangent to the ball at their common knot: they meet along a planar conic in the plane through the two tangent points
+    // whose normal bisects the two centre-line directions, so the joint is cut there (not square to the edge) and the surfaces fit without a gap
+    const cdir = (k) => unit(add(ed, mul(bis, slope(k) / sh)));
+    const knotPlane = (j) => ({ q: T1(j, kn[j]), n: unit(add(cdir(j - 1), cdir(j))) });
+    // A middle radius joins two cones. Booleans of two separately tessellated cones cannot be welded along their joint curve, so the whole rolling body is
+    // tessellated by hand as ONE solid: the joint points are computed once on the joint plane and shared by both cone strips.
+    const rollingSolid = () => {
+      const faces = [], soup = [], face = (surf) => { const f = new AK.Face(surf, false, []); faces.push(f); return f; };
+      const mkPlane = (o, n) => { const x = unit(cross(n, Math.abs(n[0]) < 0.6 ? [1, 0, 0] : [0, 1, 0])); return new AK.Plane({ o: o.slice(), x, y: cross(n, x), z: n }); };
+      const tri = (tag, a, b, c, out) => { const n = cross(sub(b, a), sub(c, a)); if (len(n) < 1e-15) return; soup.push({ pts: dot(n, out) >= 0 ? [a, b, c] : [a, c, b], tag }); };
+      let S = null, ends = null; const NARC = Math.max(16, Math.ceil((SEGS || 96) / 4)), geo = [];
+      for (let k = 0; k < np; k++) {
+        const dcds = add(ed, mul(bis, slope(k) / sh)), nd = len(dcds), a = mul(dcds, 1 / nd), c0 = cen(k, kn[k]);
+        const ax = (X) => dot(sub(X, c0), a), radial = (X) => sub(sub(X, c0), mul(a, ax(X)));
+        const X1a = T1(k, kn[k]), X1b = T1(k, kn[k + 1]), X2a = T2(k, kn[k]), ua = ax(X1a), ub = ax(X1b), ra = radial(X1a), rb2 = radial(X1b);
+        const m = (len(rb2) - len(ra)) / (ub - ua), rho0 = len(ra) - m * ua, r1 = unit(ra), r2 = unit(radial(X2a)), Phi = Math.acos(Math.max(-1, Math.min(1, dot(r1, r2))));
+        const sg = dot(cross(r1, r2), a) >= 0 ? 1 : -1, a1 = cross(a, r1), Rph = (ph) => add(mul(r1, Math.cos(ph)), mul(a1, sg * Math.sin(ph)));
+        geo.push({ a, c0, ax, radial, m, rho0, r1, Phi, sg, a1, Rph, res: (X) => len(radial(X)) - (rho0 + m * ax(X)) });
+      }
+      // exact joint plane between pieces j-1 and j: it contains the whole conic where the two cones meet (they are tangent to one ball); found from three points of that conic
+      const kPl = [null];
+      for (let j = 1; j < np; j++) {
+        const g0 = geo[j - 1], g1 = geo[j], J0 = T1(j, kn[j]), J1 = T2(j, kn[j]), ap = knotPlane(j), R = g0.Rph(g0.Phi / 2);
+        const X = (u) => add(add(g0.c0, mul(g0.a, u)), mul(R, g0.rho0 + g0.m * u)), f = (u) => g1.res(X(u));
+        let u0 = -dot(sub(add(g0.c0, mul(R, g0.rho0)), ap.q), ap.n) / dot(add(g0.a, mul(R, g0.m)), ap.n), u1 = u0 + 1e-3 * rmax, f0 = f(u0), f1 = f(u1);
+        for (let it = 0; it < 60 && Math.abs(f1) > 1e-14 * rmax; it++) { const u2 = u1 - f1 * (u1 - u0) / (f1 - f0 || 1e-300); u0 = u1; f0 = f1; u1 = u2; f1 = f(u1); }
+        need(Math.abs(f1) < 1e-9 * rmax, 'the joint between the two rolled cones could not be located');
+        let n = unit(cross(sub(J1, J0), sub(X(u1), J0))); if (dot(n, dn) < 0) n = mul(n, -1); kPl.push({ q: J0, n });
+      }
+      for (let k = 0; k < np; k++) {
+        const { a, c0, ax, radial, m, rho0, r1, Phi, sg, a1, Rph } = geo[k];
+        const planeS = k === 0 ? { q: Pt(slo + 0.25 * mS), n: dn } : kPl[k], planeE = k === np - 1 ? { q: Pt(shi - 0.25 * mS), n: dn } : kPl[k + 1];
+        const onPlane = (ph, pl) => { const R = Rph(ph), u = -dot(sub(add(c0, mul(R, rho0)), pl.q), pl.n) / dot(add(a, mul(R, m)), pl.n); return add(add(c0, mul(a, u)), mul(R, rho0 + m * u)); };
+        const N = NARC;
+        const phs = [], Sk = [], Ek = [];
+        for (let i = 0; i <= N; i++) {
+          let ph; if (k === 0) ph = Phi * i / N; else { const w = radial(S[i]); ph = Math.max(0, Math.min(Phi, sg * Math.atan2(dot(w, a1), dot(w, r1)))); }
+          phs.push(ph); Sk.push(k === 0 ? onPlane(ph, planeS) : S[i]); Ek.push(onPlane(ph, planeE));
+        }
+        const frm = { o: c0, x: r1, y: a1, z: a }, cone = face(Math.abs(m) < 1e-9 ? new AK.Cylinder(frm, rho0) : new AK.Cone(frm, rho0, m));
+        for (let i = 0; i < N; i++) {
+          const mid = mul(add(add(Sk[i], Sk[i + 1]), add(Ek[i], Ek[i + 1])), 0.25), out = radial(mid);
+          tri(cone, Sk[i], Sk[i + 1], Ek[i + 1], out); tri(cone, Sk[i], Ek[i + 1], Ek[i], out);
+        }
+        // chord plane (normal towards the edge is inward; the body's outward normal points away from the edge)
+        const q0 = Sk[0], q1 = Sk[N], q2 = Ek[0]; let nc = unit(cross(sub(q1, q0), sub(q2, q0))); if (dot(nc, sub(Pt(0.5 * (kn[k] + kn[k + 1])), q0)) < 0) nc = mul(nc, -1);
+        const chord = face(mkPlane(q0, mul(nc, -1))); tri(chord, Sk[0], Sk[N], Ek[N], mul(nc, -1)); tri(chord, Sk[0], Ek[N], Ek[0], mul(nc, -1));
+        if (k === 0) { const f = face(mkPlane(Sk[0], mul(dn, -1))); for (let i = 1; i < N; i++) tri(f, Sk[0], Sk[i], Sk[i + 1], mul(dn, -1)); }
+        if (k === np - 1) { const f = face(mkPlane(Ek[0], dn)); for (let i = 1; i < N; i++) tri(f, Ek[0], Ek[i], Ek[i + 1], dn); }
+        S = Ek; ends = Ek;
+      }
+      void ends; return new AK._t.Node('prim', { prim: { body: new AK.Body(faces), inside: () => { throw new Error('no point test for the rolling body'); }, tess: () => soup } });
+    };
+    const caps = [];
+    for (let k = 0; k < (np > 1 ? 0 : np); k++) {
+      const sa = k === 0 ? slo : kn[k], sb = k === np - 1 ? shi : kn[k + 1], rho = slope(k);
+      let body;
+      if (Math.abs(rho) * L < 1e-9 * rmax) {
+        const R = rad[k], len0 = (sb - sa) * L + 2 * R; body = K.transform(K.cylinder(R, len0, SEGS), frameOf(dn), sub(cen(k, sa), mul(dn, R)));
+      } else {
+        const dcds = add(ed, mul(bis, rho / sh)), nd = len(dcds), sAlpha = Math.abs(rho) / nd, a = mul(unit(dcds), Math.sign(rho)), sApex = kn[k] - rad[k] / rho, Ap = Pt(sApex);
+        const tAlpha = sAlpha / Math.sqrt(1 - sAlpha * sAlpha), fT = Math.sign(rho), sinTau = Math.sqrt(Math.max(0, 1 - dot(a, dn) ** 2)), farT = (fT > 0 ? sb : sa) * L, farS = fT > 0 ? sb : sa, lFar = Math.abs(farS - sApex) * nd; need(lFar > 0, 'the radius reaches zero inside the edge');
+        let del = rmax, ok = false; for (let it = 0; it < 40; it++) { const lc = lFar + del, rc = lc * tAlpha, cc = add(Ap, mul(a, lc)); if (fT * (dot(sub(cc, P0), dn) - farT) - rc * sinTau >= 0.5 * rmax) { ok = true; break; } del *= 1.6; if (del > 60 * dg) break; }
+        need(ok, 'the radius changes too fast along this edge'); const H = lFar + del, rb = H * tAlpha; body = K.transform(K.cone(rb, 0, H, SEGS), frameOf(mul(a, -1)), add(Ap, mul(a, H)));
+      }
+      // chord plane through the tangent lines of this piece, normal towards the edge
+      const q0 = T1(k, sa), q1 = T2(k, sa), q2 = T1(k, sb); let nc = unit(cross(sub(q1, q0), sub(q2, q0))); if (dot(nc, sub(Pt(0.5 * (sa + sb)), q0)) < 0) nc = mul(nc, -1);
+      let cap = K.common(body, HS(h, q0, nc, +1));
+      if (k > 0) { const kp = knotPlane(k); cap = K.common(cap, HS(h, kp.q, kp.n, +1)); } if (k < np - 1) { const kp = knotPlane(k + 1); cap = K.common(cap, HS(h, kp.q, kp.n, -1)); }
+      caps.push(cap);
+    }
+    let seg = np > 1 ? rollingSolid() : caps[0];
+    // both tangent lines of the rolling ball must lie on the two faces themselves (not past their borders)
+    { const dl = 2e-3 * dg; for (const s of [0.03, 0.5, 0.97]) {
+      const k = np > 1 && s > kn[1] ? 1 : 0, ins = (p, n) => { try { return K.contains(h, add(p, mul(n, -dl))) && !K.contains(h, add(p, mul(n, dl))); } catch (e) { return true; } };
+      need(ins(T1(k, s), nA) && ins(T2(k, s), nB), 'the round changes more than the edge (a tangent line would leave its face)');
+    } }
+    const F0 = K.faceLoops(h).length; let node, Tri0u = Tri0;
+    if (clip) { const ce = (opts.clipEps === undefined ? 1e-4 : opts.clipEps) * dg, slab = (x) => K.common(K.common(x, HS(h, sub(P0, mul(dn, ce)), dn, +1)), HS(h, add(P1, mul(dn, ce)), dn, -1)); Tri0u = slab(Tri0); seg = slab(seg); }   // edge ends at a slanted/other face: the round stops at the edge's own end planes
+    if (!concave) node = K.fuse(K.cut(h, Tri0u), K.common(seg, h)); else node = K.cut(K.fuse(h, endHS(Tri0u)), seg);
+    node = healSlivers(node); const v0 = K.volume(h), v1 = K.volume(node); need(concave ? v1 > v0 : v1 < v0, 'the rounding changed nothing'); need(K.validate(node).ok, 'the rounded body failed validation');
+    const F1 = K.faceLoops(node); {
+      let okTopo = F1.length === F0 + np;
+      if (!okTopo && ((clip && F1.length <= F0 + np + 2) || (np > 1 && F1.length >= F0 + 1 && F1.length < F0 + np))) {   // end walls (slanted end) or two pieces that are one and the same cone: trust the volume instead of the face count
+        let est = 0; for (let k = 0; k < np; k++) est += (rad[k] * rad[k] + rad[k] * rad[k + 1] + rad[k + 1] * rad[k + 1]) / 3 * (kn[k + 1] - kn[k]);
+        est *= L * (1 / Math.tan(gam / 2) - (Math.PI - gam) / 2); okTopo = Math.abs(Math.abs(v1 - v0) - est) <= 0.02 * est;
+      }
+      need(okTopo, 'the round changes more than the edge (the edge ends inside another face, or the radius is too large for the faces)');
+    }
+    const rk = F1.filter((f) => f.kind === 'cone' || f.kind === 'cylinder').length; need(rk >= 1, 'the rolled surface was not created');
+    node.__vfillet = { exact: true, approx: false, pieces: np, concave, surface: Math.abs(slope(0)) * L < 1e-9 * rmax ? 'cylinder' : 'cone' };
+    return node;
+  };
+  /** Exact rolling-ball round (cone / cylinder surface). A middle radius joins two cones, whose tessellated joint curves do not weld in the boolean step;
+   *  if that (or anything else) fails, the faceted construction is used and the node says so (__vfillet.approx = true, with the reason). */
+  K.filletVariable = (h, spec, r0, r1, opts) => {
+    let e0 = null;
+    for (const [sg, cl] of ((opts && opts.segsList) || [160, 144, 176, 128, 112, 0, 200, 96, 240, 80]).map((x) => [x, false]).concat([[160, true], [144, true], [176, true], [128, true]])) { try { return filletVariableExact(h, spec, r0, r1, opts, sg, cl); } catch (e) { if (!e0) e0 = e; if (/parallel|positive|needs \{|too sharp|too flat|kernel features|changes too fast|reaches zero|not a plain edge|convex/i.test(String(e.message))) break; } }
+    { let e = e0;
+      if (/changes more than the edge/.test(String(e.message))) {   // report the largest round that does fit (same shape, radii scaled), found by bisection
+        const tryScale = (f) => { try { filletVariableExact(h, spec, r0 * f, r1 * f, Object.assign({}, opts, opts && opts.rm ? { rm: opts.rm * f } : {}), 160, false); return true; } catch (x) { return false; } };
+        let lo = 0, hi = 1; if (tryScale(0.02)) { lo = 0.02; for (let it = 0; it < 7; it++) { const mid = (lo + hi) / 2; if (tryScale(mid)) lo = mid; else hi = mid; } }
+        const rmx = Math.max(r0, r1, opts && opts.rm || 0);
+        e = new Error('the radius is too large for the faces here' + (lo > 0 ? '; the largest round of this shape that fits has its biggest radius at about ' + (rmx * lo * 0.98).toPrecision(3) : '') + ' (or the edge ends inside another face)'); e.maxRadius = lo > 0 ? rmx * lo * 0.98 : 0;
+      }
+      if ((opts && opts.exactOnly) || e.maxRadius !== undefined) throw e;   // a round that does not fit is refused outright (the faceted fallback would not fit either)
+      let n; try { n = K.filletVariableFaceted(h, spec, r0, r1, opts); } catch (e2) { throw e; }
+      n.__vfillet = Object.assign({}, n.__vfillet, { exact: false, approx: true, reason: String(e.message || e) }); return n;
+    }
+  };
+  // A rolled surface that is tangent to a flat face leaves a zero-width strip face (coincident long edges, two vanishing end edges) after the booleans.
+  // Remove it: weld its end vertices and let the two faces it separated share one edge.
+  function healSlivers(node) {
+    const T = AK._t, ev = T.evaluate(node, T.RES_EXACT), body = ev.body, eps = 1e-7 * diag(node), hit = new Set((ev.soup || []).map((t) => t.tag));
+    const bad = body.faces.filter((f) => !hit.has(f) && f.loops.every((l) => l.length === 4));
+    if (!bad.length) return node;
+    let faces = body.faces.slice(), did = false;
+    for (const f of bad) {
+      const parts = f.loops.map((ces) => { const sh = ces.filter((c) => len(sub(c.edge.v0.p, c.edge.v1.p)) < eps), lg = ces.filter((c) => !sh.includes(c)); return { sh, lg }; });
+      if (!parts.every((q) => q.sh.length === 2 && q.lg.length === 2 && q.lg[0].edge !== q.lg[1].edge)) continue;
+      const rep = new Map(), shortE = new Set(), keepOf = new Map();
+      parts.forEach((q) => { q.sh.forEach((c) => { shortE.add(c.edge); if (c.edge.v1 !== c.edge.v0) rep.set(c.edge.v1, c.edge.v0); }); keepOf.set(q.lg[1].edge, q.lg[0].edge); });
+      faces = faces.filter((g) => g !== f);
+      faces.forEach((g) => g.loops.forEach((l) => l.forEach((c) => { const e = c.edge; if (rep.has(e.v0)) e.v0 = rep.get(e.v0); if (rep.has(e.v1)) e.v1 = rep.get(e.v1); })));
+      faces.forEach((g) => { g.loops = g.loops.map((l) => l.filter((c) => !shortE.has(c.edge)).map((c) => { const keep = keepOf.get(c.edge); return !keep ? c : { edge: keep, fwd: (c.fwd ? c.edge.v0 : c.edge.v1) === keep.v0 }; })); });
+      did = true;
+    }
+    if (!did) return node;
+    const nb = new AK.Body(faces), out = new T.Node('brep', { body: nb }); out.soupFixed = ev.soup;
+    return out;
+  }
+  function frameOf(w) { return K._frame(w).R; }
+  K.features = (K.features || []).concat(['draft', 'variable-fillet', 'variable-fillet-exact']);
+  K.version = AK.version = '1.12.0';
+})(T.AakarKernel);
+
+// AakarKernel 1.12 - assemblies: joints (fixed, revolute, slider, cylindrical, planar, ball), connector alignment and motion study.
+//   K.jointTransform(joint, q)        -> { R (row-major 3x3), t }  rigid motion of the moving body for joint value(s) q
+//   K.alignFrames(from, to)           -> { R, t } rigid motion that carries connector frame `from` onto `to` ({o, z, x})
+//   K.moveBody(h, joint, q)           -> body moved by the joint at q (limits enforced)
+//   K.motionStudy(moving, fixed[], joint, {from,to,steps}) -> [{q, collides, volume}] ; stops reporting first contact
+// Joint: { type, o:[x,y,z] origin, axis:[x,y,z] (unit), x:[..] optional reference, min, max (limits, deg for angles / mm for travel) }.
+(function (AK) {
+  'use strict';
+  const K = AK && AK.kernel; if (!K || K.jointTransform) return;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]); if (!(l > 1e-14)) throw new Error('zero-length axis'); return mul(a, 1 / l); };
+  const ap = (R, p) => [R[0] * p[0] + R[1] * p[1] + R[2] * p[2], R[3] * p[0] + R[4] * p[1] + R[5] * p[2], R[6] * p[0] + R[7] * p[1] + R[8] * p[2]];
+  const mm = (A, B) => { const o = new Array(9); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o[i * 3 + j] = A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]; return o; };
+  const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1], D2R = Math.PI / 180;
+  const rot = (ax, a) => { const k = unit(ax), c = Math.cos(a), s = Math.sin(a), C = 1 - c, x = k[0], y = k[1], z = k[2];
+    return [c + x * x * C, x * y * C - z * s, x * z * C + y * s, y * x * C + z * s, c + y * y * C, y * z * C - x * s, z * x * C - y * s, z * y * C + x * s, c + z * z * C]; };
+  const about = (R, o) => ({ R, t: sub(o, ap(R, o)) });                     // rotation R about the point o
+  const frameOf = (f) => { const z = unit(f.z || [0, 0, 1]); let x = f.x ? sub(f.x, mul(z, dot(f.x, z))) : (Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]); x = unit(f.x ? x : sub(x, mul(z, dot(x, z)))); const y = cross(z, x); return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]]; };
+  const tr = (R) => [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]];
+  const TYPES = { fixed: 0, revolute: 1, slider: 1, cylindrical: 2, planar: 3, ball: 3 };
+
+  K.jointTypes = Object.keys(TYPES);
+  K.jointDof = (type) => { if (!(type in TYPES)) throw new Error('unknown joint type ' + type); return TYPES[type]; };
+  K.jointTransform = (j, q) => {
+    const type = j.type, o = j.o || [0, 0, 0], q0 = Array.isArray(q) ? q : [q || 0], z = unit(j.axis || [0, 0, 1]);
+    if (!(type in TYPES)) throw new Error('unknown joint type ' + type);
+    const lim = (v, a, b, what) => { if (a != null && v < a - 1e-9) throw new Error(what + ' ' + v + ' is below the limit ' + a); if (b != null && v > b + 1e-9) throw new Error(what + ' ' + v + ' is above the limit ' + b); return v; };
+    if (type === 'fixed') return { R: I3.slice(), t: [0, 0, 0] };
+    if (type === 'revolute') return about(rot(z, lim(q0[0], j.min, j.max, 'angle') * D2R), o);
+    if (type === 'slider') return { R: I3.slice(), t: mul(z, lim(q0[0], j.min, j.max, 'travel')) };
+    if (type === 'cylindrical') { const r = about(rot(z, lim(q0[0], j.min, j.max, 'angle') * D2R), o); return { R: r.R, t: add(r.t, mul(z, q0[1] || 0)) }; }
+    const F = frameOf({ z, x: j.x });
+    if (type === 'planar') { const dx = q0[0] || 0, dy = q0[1] || 0, a = (q0[2] || 0) * D2R, r = about(rot(z, a), o); const ex = [F[0], F[3], F[6]], ey = [F[1], F[4], F[7]]; return { R: r.R, t: add(r.t, add(mul(ex, dx), mul(ey, dy))) }; }
+    // ball: rotations about the frame x, y, z (degrees), applied in that order
+    const ex = [F[0], F[3], F[6]], ey = [F[1], F[4], F[7]];
+    return about(mm(rot(z, (q0[2] || 0) * D2R), mm(rot(ey, (q0[1] || 0) * D2R), rot(ex, (q0[0] || 0) * D2R))), o);
+  };
+  /** rigid motion taking connector `a` (origin, z axis, optional x) onto connector `b`, with the axes opposed when opts.opposed (face-to-face mate) */
+  K.alignFrames = (a, b, opts) => {
+    const Fa = frameOf(a), zb = unit(b.z), zt = opts && opts.opposed ? mul(zb, -1) : zb;
+    const Fb = frameOf({ z: zt, x: b.x ? (opts && opts.opposed ? b.x : b.x) : null });
+    const R = mm(Fb, tr(Fa)); return { R, t: sub(b.o, ap(R, a.o)) };
+  };
+  /** mate = alignFrames plus a gap along the target normal (opts.gap, mm; positive opens a gap) and a spin about the target axis (opts.angle, deg) */
+  K.mate = (a, b, opts) => {
+    opts = opts || {}; const m = K.alignFrames(a, b, { opposed: opts.opposed !== false }), zb = unit(b.z); let R = m.R, t = m.t;
+    if (opts.angle) { const r = about(rot(zb, opts.angle * D2R), b.o); t = add(ap(r.R, t), r.t); R = mm(r.R, R); }
+    if (opts.gap) t = add(t, mul(zb, opts.gap)); return { R, t };
+  };
+
+  // ---------------------------------------------------------------- closed kinematic loops
+  // Chain ground -> link1 -> ... -> linkN with one joint per link, all joints described in the home pose (product of exponentials: the motion of link i is J1*J2*...*Ji).
+  // A loop is closed by markers: points of the last link (home coordinates) that must land on fixed target points of the ground.
+  const compose = (A, B) => ({ R: mm(A.R, B.R), t: add(ap(A.R, B.t), A.t) });
+  const chainPose = (joints, q) => { let T = { R: I3.slice(), t: [0, 0, 0] }; const poses = []; for (let i = 0; i < joints.length; i++) { const dof = TYPES[joints[i].type], qi = dof === 1 ? q[i0(joints, i)] : joints[i].type === 'fixed' ? 0 : q.slice(i0(joints, i), i0(joints, i) + dof); T = compose(T, K.jointTransform(Object.assign({}, joints[i], { min: null, max: null }), qi)); poses.push(T); } return poses; };
+  const i0 = (joints, i) => { let n = 0; for (let k = 0; k < i; k++) n += TYPES[joints[k].type]; return n; };
+  const solveLin = (A, b, n) => { const M = A.map((r, i) => r.concat([b[i]])); for (let c = 0; c < n; c++) { let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r; if (Math.abs(M[p][c]) < 1e-14) return null; [M[c], M[p]] = [M[p], M[c]]; for (let r = 0; r < n; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; } } return M.map((r, i) => r[n] / r[i]); };
+  /** joints: [{type,o,axis,min,max}], loop: { markers:[[x,y,z],..] (last link, home), targets:[[x,y,z],..] }, q0: start values, opts: { fixed: {index: value} (driven joint values), tol, maxIter }
+   *  returns { q, poses, residual, converged, iterations, limits } */
+  K.solveLoop = (joints, loop, q0, opts) => {
+    opts = opts || {}; const nq = joints.reduce((n, j) => n + TYPES[j.type], 0), q = (q0 || new Array(nq).fill(0)).slice(); const fixed = opts.fixed || {}; Object.keys(fixed).forEach((k) => { q[+k] = fixed[k]; });
+    const free = []; for (let i = 0; i < nq; i++) if (!(i in fixed)) free.push(i); need0(free.length > 0, 'every joint value is fixed: nothing to solve');
+    const res = (qq) => { const last = chainPose(joints, qq).pop(), r = []; loop.markers.forEach((m, k) => { const w = add(ap(last.R, m), last.t); for (let a = 0; a < 3; a++) r.push(w[a] - loop.targets[k][a]); }); return r; };
+    const nr = (r) => Math.sqrt(r.reduce((s, x) => s + x * x, 0)), tol = opts.tol || 1e-9, maxIter = opts.maxIter || 200; let lam = 1e-3, r = res(q), it = 0;
+    for (; it < maxIter && nr(r) > tol; it++) {
+      const J = r.map(() => new Array(free.length).fill(0)); free.forEach((fi, c) => { const h = 1e-6, qq = q.slice(); qq[fi] += h; const r2 = res(qq); for (let k = 0; k < r.length; k++) J[k][c] = (r2[k] - r[k]) / h; });
+      const n = free.length, JtJ = Array.from({ length: n }, (_, a) => Array.from({ length: n }, (_, b) => J.reduce((s, row) => s + row[a] * row[b], 0))), Jtr = Array.from({ length: n }, (_, a) => -J.reduce((s, row, k) => s + row[a] * r[k], 0));
+      let ok = false; for (let tr = 0; tr < 12 && !ok; tr++) { const A = JtJ.map((row, i) => row.map((v, j) => v + (i === j ? lam * (1 + v) : 0))), d = solveLin(A, Jtr, n); if (!d) { lam *= 10; continue; }
+        const qq = q.slice(); free.forEach((fi, c) => { qq[fi] += d[c]; }); const r2 = res(qq); if (nr(r2) < nr(r)) { for (let c = 0; c < n; c++) q[free[c]] = qq[free[c]]; r = r2; lam = Math.max(1e-12, lam / 5); ok = true; } else lam *= 5; }
+      if (!ok) break;
+    }
+    const limits = []; let k = 0; joints.forEach((j, i) => { const dof = TYPES[j.type]; if (dof === 1 || j.type === 'cylindrical') { const v = q[k]; if ((j.min != null && v < j.min - 1e-6) || (j.max != null && v > j.max + 1e-6)) limits.push({ joint: i, value: v }); } k += dof; });
+    return { q, poses: chainPose(joints, q), residual: nr(r), converged: nr(r) <= Math.max(tol, 1e-7), iterations: it, limits };
+  };
+  const need0 = (c, m) => { if (!c) throw new Error(m); };
+  /** sweep a driven joint through a range and solve the rest of the loop at every step (each step starts from the previous solution) */
+  K.driveLoop = (joints, loop, drive, o) => { o = o || {}; const steps = Math.max(1, o.steps || 24), out = []; let q = o.q0; for (let i = 0; i <= steps; i++) { const v = o.from + (o.to - o.from) * i / steps, r = K.solveLoop(joints, loop, q, { fixed: { [drive]: v } }); q = r.q; out.push({ driven: v, q: r.q, converged: r.converged, residual: r.residual, poses: r.poses, limits: r.limits }); } return out; };
+  K.moveBody = (h, j, q) => { const m = K.jointTransform(j, q); return K.transform(h, m.R, m.t); };
+  K.motionStudy = (moving, fixed, j, o) => {
+    o = o || {}; const steps = Math.max(1, o.steps || 24), a = o.from != null ? o.from : (j.min != null ? j.min : 0), b = o.to != null ? o.to : (j.max != null ? j.max : 360), out = []; let first = null;
+    for (let i = 0; i <= steps; i++) {
+      const q = a + (b - a) * i / steps, m = K.moveBody(moving, j, q); let vol = 0;
+      for (const f of fixed) { try { vol += K.interference(m, f).volume; } catch (e) { /* treat as no overlap */ } }
+      const hit = vol > (o.tol || 1e-6); out.push({ q, collides: hit, volume: vol }); if (hit && first == null) first = q;
+    }
+    out.firstContact = first; return out;
+  };
+})(T.AakarKernel);
+
+// AakarKernel 1.12 - corner blends, full round, tolerant booleans and mesh / import repair.
+//   K.roundCorner(h, {v, to:[p,q,r], normals:[n1,n2,n3]}, r)   exact sphere corner where three constant-radius rounds of mutually perpendicular faces meet
+//   K.fullRound(h, {p0, p1, nA, nT, w}, opts)                  exact semicircular round across a wall of thickness w (two parallel faces, one top face)
+//   K.tolerant(op, a, b)                                       exact boolean; on failure retry with a micro-shifted tool, then signed-distance-field boolean (flagged approximate)
+//   K.heal(meshOrSoup, opts)                                   weld, drop degenerate / duplicate triangles, orient, fill holes, make a body; returns { body, report }
+(function (AK) {
+  'use strict';
+  const K = AK && AK.kernel; if (!K || K.heal) return;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len = (a) => Math.hypot(a[0], a[1], a[2]), unit = (a) => { const l = len(a); if (!(l > 1e-14)) throw new Error('degenerate direction'); return mul(a, 1 / l); };
+  const need = (c, m) => { if (!c) throw new Error(m); };
+  const diag = (h) => { const b = K.bbox(h); return len(sub(b.max, b.min)); };
+  const place = (node, ex, ey, ez, o) => K.transform(node, [ex[0], ey[0], ez[0], ex[1], ey[1], ez[1], ex[2], ey[2], ez[2]], o);
+
+  // ---------------------------------------------------------------- sphere corner
+  K.roundCorner = (h, spec, r) => {
+    need(r > 0, 'radius must be positive'); need(spec && spec.v && spec.to && spec.to.length === 3 && spec.normals && spec.normals.length === 3, 'corner needs v, three edge end points and three face normals');
+    const N = spec.normals.map(unit), v = spec.v;
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) need(Math.abs(dot(N[i], N[j])) < 1e-6, 'the three faces at the corner must be mutually perpendicular for a sphere corner');
+    const c = sub(v, mul(add(add(N[0], N[1]), N[2]), r)), eps = 0.25 * r, size = r + eps;
+    const edgeLen = spec.to.map((p) => len(sub(p, v))); edgeLen.forEach((l) => need(l > r * 1.0001, 'each edge must be longer than the radius'));
+    // cube [c, v+eps] minus the ball, in the frame of the face normals (right-handed)
+    let ex = N[0], ey = N[1], ez = N[2]; if (dot(cross(ex, ey), ez) < 0) { const t = ey; ey = ez; ez = t; }   // cube is symmetric: swap two axes to keep the frame right-handed
+    const cube = place(K.box(size, size, size), ex, ey, ez, c), corner = K.cut(cube, K.translate(K.sphere(r), c));
+    let res = K.cut(h, corner);
+    for (let i = 0; i < 3; i++) {
+      const d = unit(sub(spec.to[i], v)), two = N.filter((n) => Math.abs(dot(n, d)) < 0.5); need(two.length === 2, 'each edge must run along one of the three face normals');   // the two faces the edge lies between
+      res = K.cut(res, K.roundCutter({ kind: 'line', p0: add(v, mul(d, r)), p1: spec.to[i], nA: two[0], nB: two[1] }, 'fillet', r));
+    }
+    need(K.validate(res).ok, 'the corner round failed validation'); need(K.volume(res) < K.volume(h), 'the corner round changed nothing');
+    return res;
+  };
+
+  // ---------------------------------------------------------------- full round
+  K.fullRound = (h, spec, opts) => {
+    need(spec && spec.p0 && spec.p1 && spec.nA && spec.nT && spec.w > 0, 'full round needs p0, p1 (top edge of one wall face), nA, nT and the wall thickness w');
+    const w = spec.w, d = unit(sub(spec.p1, spec.p0)), L = len(sub(spec.p1, spec.p0)), ex = unit(mul(spec.nA, -1)), ez = unit(spec.nT), e = 0.2 * w;
+    need(Math.abs(dot(ex, ez)) < 1e-6 && Math.abs(dot(d, ex)) < 1e-6 && Math.abs(dot(d, ez)) < 1e-6, 'the wall faces, top face and edge must be mutually perpendicular');
+    let ey = d; if (dot(cross(ex, ey), ez) < 0) ey = mul(ey, -1);
+    const o = sub(spec.p0, mul(ey, e)), Ly = L + 2 * e;      // local frame: x across the wall (from face A), y along the edge, z up; origin on the top edge
+    const box = K.translate(K.box(w + 2 * e, Ly, w / 2 + e), [-e, 0, -w / 2]);
+    const cyl = K.transform(K.cylinder(w / 2, Ly), K._frame([0, 1, 0]).R, [w / 2, 0, -w / 2]);
+    const tool = place(K.cut(box, cyl), ex, ey, ez, o), res = K.cut(h, tool);
+    need(K.validate(res).ok, 'the full round failed validation'); need(K.volume(res) < K.volume(h), 'the full round changed nothing');
+    return res;
+  };
+
+  // ---------------------------------------------------------------- tolerant boolean
+  const trial = (op, a, b) => { const r = K[op](a, b); const v = K.volume(r); need(isFinite(v) && K.validate(r).ok, 'invalid result'); return r; };
+  K.tolerant = (op, a, b) => {
+    need(op === 'cut' || op === 'fuse' || op === 'common', 'op must be cut, fuse or common');
+    try { const r = trial(op, a, b); r.__tolerant = { mode: 'exact' }; return r; } catch (e0) {
+      const s = 1e-6 * Math.max(diag(a), diag(b)), dirs = [[1, 0.37, 0.21], [-0.29, 1, 0.43], [0.31, -0.47, 1], [-1, -0.23, -0.41]];
+      for (const dv of dirs) { try { const r = trial(op, a, K.translate(b, mul(unit(dv), s))); r.__tolerant = { mode: 'shifted', shift: s }; return r; } catch (e1) { /* next */ } }
+      need(K.meshops && K.meshops.fieldBoolean, 'exact boolean failed: ' + e0.message);
+      const r = K.meshops.fieldBoolean(op, a, b); r.__tolerant = { mode: 'field', note: 'signed-distance-field boolean (approximate, about one grid cell)', exactError: String(e0.message).slice(0, 120) }; return r;
+    }
+  };
+
+  // ---------------------------------------------------------------- mesh / import repair
+  /** input: { V:[[x,y,z]], T:[[a,b,c]] } or { positions, indices } (as K.mesh returns) */
+  K.heal = (input, opts) => {
+    opts = opts || {};
+    let V, T;
+    if (input.V) { V = input.V.map((p) => p.slice()); T = input.T.map((t) => t.slice()); } else { const P = input.positions, I = input.indices; V = []; for (let i = 0; i < P.length; i += 3) V.push([P[i], P[i + 1], P[i + 2]]); T = []; for (let i = 0; i < I.length; i += 3) T.push([I[i], I[i + 1], I[i + 2]]); }
+    const rep = { inputTriangles: T.length, welded: 0, degenerate: 0, duplicate: 0, flipped: 0, holesFilled: 0, holeTriangles: 0, componentsDropped: 0, nonManifoldEdgesRemoved: 0 };
+    let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; V.forEach((p) => { for (let i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], p[i]); mx[i] = Math.max(mx[i], p[i]); } });
+    const dg = len(sub(mx, mn)) || 1, tol = (opts.tol || 1e-6) * dg;
+    // 1. weld: snap to a grid of the tolerance (neighbour cells checked so points that straddle a cell boundary still join)
+    const cell = (p) => p.map((x) => Math.floor(x / tol)), grid = new Map(), map = new Array(V.length), NV = [];
+    V.forEach((p, i) => { const c = cell(p); let hit = -1; outer: for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) { const l = grid.get((c[0] + dx) + ',' + (c[1] + dy) + ',' + (c[2] + dz)); if (l) for (const j of l) if (len(sub(NV[j], p)) <= tol) { hit = j; break outer; } } if (hit < 0) { hit = NV.length; NV.push(p); const k = c.join(','); (grid.get(k) || grid.set(k, []).get(k)).push(hit); } else rep.welded++; map[i] = hit; });
+    V = NV; T = T.map((t) => t.map((i) => map[i]));
+    // 2. degenerate (repeated vertex or ~zero area) and duplicate triangles
+    const seen = new Set(), T2 = [];
+    T.forEach((t) => { const [a, b, c] = t; if (a === b || b === c || a === c || len(cross(sub(V[b], V[a]), sub(V[c], V[a]))) < 1e-12 * dg * dg) { rep.degenerate++; return; } const k = [a, b, c].sort((x, y) => x - y).join(','); if (seen.has(k)) { rep.duplicate++; return; } seen.add(k); T2.push(t); });
+    T = T2;
+    // 3. consistent orientation by flood fill over shared edges (non-manifold edges, shared by more than two triangles, are removed triangle by triangle)
+    const ekey = (a, b) => (a < b ? a + ',' + b : b + ',' + a);
+    for (let guard = 0; guard < 5; guard++) { const cnt = new Map(); T.forEach((t, i) => { for (let q = 0; q < 3; q++) { const k = ekey(t[q], t[(q + 1) % 3]); (cnt.get(k) || cnt.set(k, []).get(k)).push(i); } }); const drop = new Set(); cnt.forEach((l) => { if (l.length > 2) { l.slice(2).forEach((i) => drop.add(i)); } }); if (!drop.size) break; rep.nonManifoldEdgesRemoved += drop.size; T = T.filter((_, i) => !drop.has(i)); }
+    const adj = new Map(); T.forEach((t, i) => { for (let q = 0; q < 3; q++) { const k = ekey(t[q], t[(q + 1) % 3]); (adj.get(k) || adj.set(k, []).get(k)).push(i); } });
+    const comp = new Array(T.length).fill(-1); let nc = 0;
+    for (let s = 0; s < T.length; s++) { if (comp[s] >= 0) continue; comp[s] = nc; const st = [s]; while (st.length) { const i = st.pop(), t = T[i]; for (let q = 0; q < 3; q++) { const a = t[q], b = t[(q + 1) % 3]; for (const j of adj.get(ekey(a, b)) || []) { if (j === i) continue; const u = T[j]; let same = false; for (let r = 0; r < 3; r++) if (u[r] === a && u[(r + 1) % 3] === b) same = true; if (comp[j] < 0) { comp[j] = nc; if (same) { T[j] = [u[0], u[2], u[1]]; rep.flipped++; } st.push(j); } } } } nc++; }
+    // 4. keep the largest component (by triangle count) unless asked to keep all
+    if (nc > 1 && !opts.keepAll) { const n = new Array(nc).fill(0); comp.forEach((c) => n[c]++); const big = n.indexOf(Math.max(...n)); rep.componentsDropped = nc - 1; T = T.filter((_, i) => comp[i] === big); }
+    // 5. fill holes: boundary edges chained into loops, each closed with a fan around its centroid
+    const dir = new Map(); T.forEach((t) => { for (let q = 0; q < 3; q++) dir.set(t[q] + '>' + t[(q + 1) % 3], true); });
+    const bnd = new Map(); T.forEach((t) => { for (let q = 0; q < 3; q++) { const a = t[q], b = t[(q + 1) % 3]; if (!dir.has(b + '>' + a)) { (bnd.get(a) || bnd.set(a, []).get(a)).push(b); } } });
+    const maxHole = opts.maxHoleEdges || 400, used = new Set();
+    bnd.forEach((outs, a0) => { outs.forEach((b0) => { const k0 = a0 + '>' + b0; if (used.has(k0)) return; const loop = [a0]; let a = a0, b = b0; used.add(k0); let ok = true; while (b !== a0) { loop.push(b); const nx = (bnd.get(b) || []).find((x) => !used.has(b + '>' + x)); if (nx === undefined || loop.length > maxHole) { ok = false; break; } used.add(b + '>' + nx); a = b; b = nx; } if (!ok || loop.length < 3) return;
+      // loop runs along existing half-edges a>b, so the cap must run the other way: b>a
+      if (loop.length === 3) { T.push([loop[0], loop[2], loop[1]]); rep.holeTriangles++; } else { let c = [0, 0, 0]; loop.forEach((i) => { c = add(c, V[i]); }); c = mul(c, 1 / loop.length); const ci = V.length; V.push(c); for (let i = 0; i < loop.length; i++) { T.push([loop[(i + 1) % loop.length], loop[i], ci]); rep.holeTriangles++; } }
+      rep.holesFilled++; }); });
+    // 6. outward orientation: negative volume -> flip all
+    let vol = 0; T.forEach(([a, b, c]) => { vol += dot(V[a], cross(V[b], V[c])) / 6; }); if (vol < 0) { T = T.map(([a, b, c]) => [a, c, b]); vol = -vol; rep.flippedAll = true; }
+    need(T.length >= 4, 'nothing left to build a solid from'); rep.outputTriangles = T.length; rep.volume = vol;
+    const faces = T.map((t) => { const n = cross(sub(V[t[1]], V[t[0]]), sub(V[t[2]], V[t[0]])); return { loops: [t], n: unit(n) }; });
+    const body = K.polyhedron(V, faces); rep.closed = K.validate(body).ok; return { body, report: rep };
+  };
 })(T.AakarKernel);
 
 g.AakarKernelInstalled=T.AakarKernel;

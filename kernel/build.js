@@ -14,7 +14,8 @@ const core = parts.map(rd).join('\n'), round = EXT.map(rd).join('\n');
 for (const [n, t] of [['core', core], ['round', round]]) if (/<\/script/i.test(t) || /<!--/.test(t)) throw new Error(n + ' must not contain "</script" or "<!--" (embedded in HTML)');
 const END = "})(typeof window !== 'undefined' ? window : globalThis);";
 if (!core.trimEnd().endsWith(END)) throw new Error('99_end.js no longer ends with the expected global wrapper');
-const version = (/K\.version = AK\.version = '([0-9.]+)'/.exec(round) || [])[1] || '0.0.0';
+const vers = [...round.matchAll(/K\.version = AK\.version = '([0-9.]+)'/g)].map(m => m[1]);   // later extensions raise it: the last one wins
+const version = vers[vers.length - 1] || '0.0.0';
 fs.mkdirSync(out, { recursive: true });
 // the html embeds the round extension with `window`; node (tests, tools) has no window, so the dist file uses the same global lookup as the core
 const roundG = round.split('})(window.AakarKernel);').join("})((typeof window !== 'undefined' ? window : globalThis).AakarKernel);");
@@ -27,4 +28,7 @@ if (roundT === round) throw new Error('extension wrapper not found');
 const inst = "(function(){\n'use strict';\nvar g=typeof window!=='undefined'?window:globalThis,T=Object.create(g);\n" + coreT + '\n' + roundT +
   "\ng.AakarKernelInstalled=T.AakarKernel;\nif(typeof module!=='undefined'&&module.exports)module.exports=T.AakarKernel;\n})();\n";
 fs.writeFileSync(path.join(out, 'aakar-kernel.installable.js'), inst);
+// the app loads app/kernel/aakar-kernel.installable.js as the "installed" kernel: keep it the same build, so the two never drift apart
+const appK = path.join(__dirname, '..', 'app', 'kernel');
+if (fs.existsSync(appK)) fs.copyFileSync(path.join(out, 'aakar-kernel.installable.js'), path.join(appK, 'aakar-kernel.installable.js'));
 console.log('AakarKernel ' + version + ': dist/aakar-kernel.js (' + ((core.length + round.length) / 1024).toFixed(0) + ' kB), aakar-kernel-wire.js, aakar-kernel.installable.js (' + (inst.length / 1024).toFixed(0) + ' kB)');

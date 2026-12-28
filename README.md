@@ -27,6 +27,11 @@ npm test           # quick check of app/index.html
 npm run dist       # Windows installer + portable EXE in dist/
 ```
 
+## Version
+The app version is set in one place: `<meta name="aakar-version" content="1.0.0">` in `app/index.html` (title bar, Preferences,
+exports, Android and the Windows build all read it; keep `package.json` the same). The geometry engine has its own number
+(AakarKernel 1.12.0, set in `kernel/src`); `node kernel/build.js` rebuilds it and refreshes `app/kernel/`.
+
 ## Notes
 - `TOUCH_SKIN_AND_PEN.md`: touch skin, Android pen, REEKON measuring tools and the measurements table.
 - `ANDROID_AND_TOUCH.md`, `CHANGELOG-final.md`, `CHANGELOG.md`: earlier notes.

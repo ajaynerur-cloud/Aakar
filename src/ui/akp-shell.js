@@ -19,7 +19,7 @@
     multi: 'M4 4h7v7H4zM13 13h7v7h-7zM16 4h4v4h-4zM4 16h4v4H4z', lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z', fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
     home: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', persp: 'M3 7l6-3 12 3-6 3zM3 7v10l12 3V10M21 7v10l-6 3', views: 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
     section: 'M4 8l8-4 8 4v8l-8 4-8-4zM3 12h18', measure: 'M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2', wheel: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8',
-    focus: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M9 9h6v6H9z', chev: 'M6 9l6 6 6-6', close: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', orbit: 'M4 12a8 3.5 0 1 0 16 0a8 3.5 0 1 0-16 0M12 4v16'
+    focus: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M9 9h6v6H9z', stairs: 'M3 20h5v-4h4v-4h4V8h5M3 20V4', chev: 'M6 9l6 6 6-6', close: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', orbit: 'M4 12a8 3.5 0 1 0 16 0a8 3.5 0 1 0-16 0M12 4v16'
   };
   var svg = function (k, s) { return '<svg viewBox="0 0 24 24" width="' + (s || 18) + '" height="' + (s || 18) + '" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[k] + '"/></svg>'; };
 
@@ -57,6 +57,15 @@
     return on;
   }
 
+  /* Designers (Stair Studio, cabinets, jigs, templates, drives, linkages, CNC paths): open it directly, so it works
+     even when the app's own top-bar button was never made (it is only added next to a visible Preferences button) */
+  function designers() {
+    var D = window.AAKAR_DESIGNERS;
+    if (D && typeof D.open === 'function') return { click: function () { D.open(); } };
+    return find('aakDsgBtn');
+  }
+  function openDesigners() { var d = designers(); if (d) d.click(); }
+
   /* ---------- one menu model for the desktop title bar and the touch drawer ---------- */
   var MENUS = [
     ['File', [['New', 'tb-new'], ['Open…', 'tb-open'], ['Save', 'tb-save'], ['Save as…', 'tb-x85saveas'], null, ['Import ▸', 'tb-fold_Import'], ['Export ▸', 'tb-fold_Export'], null,
@@ -70,7 +79,7 @@
     ['Tools', [['Search commands', x855(/^Search/)], ['All tools…', x855(/^All other tools/)], null,
       ['Measurements table…', function () { return window.AAKAR_MTABLE ? { click: window.AAKAR_MTABLE.open } : null; }],
       ['Measuring tool (REEKON, keyboard mode)…', function () { return window.AAKAR_MEASURE ? { click: window.AAKAR_MEASURE.panel } : null; }], ['Measure', 'tb-x10meas'], ['Section', 'tb-x10sec'], ['Parameters', 'tb-x10par'], null,
-      ['Calculator', 'aakCalcBtn'], ['Designers', 'aakDsgBtn'], ['Model scale', 'akScaleMenu'], ['Macros', 'tb-ikmacro'], ['Render', 'tb-v8render'], null, ['Record an issue', 'aakRecBtn']]],
+      ['Calculator', function () { var c = window.AAKAR_CALC; return c && c.toggle ? { click: c.toggle } : find('aakCalcBtn'); }], ['Designers (Stair Studio, cabinets, jigs…)', designers], ['Model scale', 'akScaleMenu'], ['Macros', 'tb-ikmacro'], ['Render', 'tb-v8render'], null, ['Record an issue', 'aakRecBtn']]],
     ['Help', [['Help', 'tb-help'], ['Tutorials and lessons', function () { return $('#wsPills button[data-ws="learn"]'); }], ['Examples ▸', 'tb-uni_Examples'], ['Demos ▸', 'tb-fold_Demos'], null, ['Preferences', 'aakar-pref-safe-btn']]]
   ];
   function resolve(t) { return typeof t === 'function' ? t : function () { return find(t); }; }
@@ -118,11 +127,13 @@
     var q = h('div', '', ''); q.id = 'akpQuick';
     [['undo', 'tb-undo', 'Undo'], ['redo', 'tb-redo', 'Redo']].forEach(function (x) { var b = h('button', 'akp-ib', svg(x[0], 16)); b.type = 'button'; b.title = x[2]; b.setAttribute('aria-label', x[2]); b.addEventListener('click', function () { press(x[1]); }); q.appendChild(b); });
     m.after(q);
+    var ds = h('button', '', svg('stairs', 15) + '<span>Designers</span>'); ds.id = 'akpDesigners'; ds.type = 'button';
+    ds.title = 'Designers: Stair Studio, cabinets, jigs, templates, drives, linkages, CNC paths (Alt+D)'; ds.addEventListener('click', openDesigners);
     var s = h('button', '', svg('search', 14) + '<span>Search commands</span><kbd>Ctrl K</kbd>'); s.id = 'akpSearch'; s.type = 'button';
     s.addEventListener('click', function () { var t = x855(/^Search/)(); if (t) press(t, s); });
     var g = h('button', 'akp-ib', svg('gear', 16)); g.id = 'akpGear'; g.type = 'button'; g.title = 'Preferences'; g.setAttribute('aria-label', 'Preferences');
     g.addEventListener('click', function () { press('aakar-pref-safe-btn'); });
-    var sk = $('#skBtn', row1); if (sk) { row1.insertBefore(s, sk); row1.insertBefore(g, sk.nextSibling); } else { row1.appendChild(s); row1.appendChild(g); }
+    var sk = $('#skBtn', row1); if (sk) { row1.insertBefore(ds, sk); row1.insertBefore(s, sk); row1.insertBefore(g, sk.nextSibling); } else { row1.appendChild(ds); row1.appendChild(s); row1.appendChild(g); }
     buildNav();
   }
   function buildNav() {
@@ -206,6 +217,7 @@
       '<div id="aktSub" role="tablist"></div><span class="akt-sp"></span>' +
       '<button type="button" class="akt-ib" data-p="tb-undo" aria-label="Undo">' + svg('undo', 20) + '</button>' +
       '<button type="button" class="akt-ib" data-p="tb-redo" aria-label="Redo">' + svg('redo', 20) + '</button>' +
+      '<button type="button" class="akt-ib akt-dsg" id="aktDesigners" aria-label="Designers" title="Designers: Stair Studio, cabinets, jigs, templates…">' + svg('stairs', 20) + '<span>Designers</span></button>' +
       '<button type="button" class="akt-ib" id="aktSearch" aria-label="Search commands">' + svg('search', 20) + '</button>' +
       '<button type="button" class="akt-ib" id="aktFocus" aria-label="Focus: hide the tools">' + svg('focus', 20) + '</button>';
     body.appendChild(top);
@@ -215,6 +227,7 @@
       openSheet('Workspace', function (sc) { $$('#wsPills button[data-ws]').forEach(function (b) { var c = h('button', 'akp-mi', '<span>' + b.textContent.trim() + '</span>' + (b.classList.contains('on') ? '<i class="on"></i>' : '')); c.type = 'button'; c.addEventListener('click', function () { closeSheet(); press(b); }); sc.appendChild(c); }); }, 'left');
     });
     $$('#aktTop [data-p]').forEach(function (b) { b.addEventListener('click', function () { press(b.dataset.p); }); });
+    $('#aktDesigners', top).addEventListener('click', openDesigners);
     $('#aktSearch').addEventListener('click', function () { var t = x855(/^Search/)(); if (t) press(t, $('#aktSearch')); });
     $('#aktFocus').addEventListener('click', function () { body.classList.toggle('akt-focus'); setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 30); });
 
