@@ -76,6 +76,11 @@ patch('Android app: no "sent to your Downloads" card when the file was saved nat
   "    if (touch && !(window.AAKAR_SAVE && window.AAKAR_SAVE.native)) {\n      try {\n        const old = document.getElementById('aakDlCard');",
   "if (touch && !(window.AAKAR_SAVE && window.AAKAR_SAVE.native))");
 
+patch('touch hit area: never larger than its button (Preferences tabs pressed OK)',
+  "if(a&&a.content&&a.content!=='none'&&a.content!=='normal')continue;b.classList.add('aakhit');}}",
+  "if(a&&a.content&&a.content!=='none'&&a.content!=='normal')continue;b.classList.add('aakhit');if(getComputedStyle(b).position==='static')b.style.setProperty('position','relative','important');}}",
+  "b.classList.add('aakhit');if(getComputedStyle(b).position==='static')");
+
 // 3) pick tolerance for the pen (was mouse-sized)
 patch('pick tolerance: pen',
   "tol = e.pointerType === 'touch' ? 26 : 15;",

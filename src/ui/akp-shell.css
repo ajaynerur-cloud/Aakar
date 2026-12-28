@@ -179,3 +179,18 @@ body.sk-touch.sk-simple #aktFab .akt-grip svg,body.sk-touch.sk-simple #aktFabL .
 body.sk-touch.sk-simple.akt-phone #aktFab .akt-grip,body.sk-touch.sk-simple.akt-phone #aktFabL .akt-grip{width:48px}
 body.sk-touch.sk-simple .akt-moving{opacity:.85;box-shadow:0 10px 30px rgba(0,0,0,.45)}
 body.sk-touch.sk-simple .akt-ontop{z-index:31!important}
+
+/* rail groups: one button per group; its tools open in a list beside the rail (akp-shell.js openFly) */
+body.sk-touch.sk-simple .akt-tb .akt-more{font-style:normal;color:var(--s-text3);font-size:10px}
+body.sk-touch.sk-simple .akt-grpb[aria-expanded="true"]{background:var(--s-hover);box-shadow:inset 3px 0 0 var(--s-acc)}
+body.sk-touch.sk-simple.akt-phone .akt-grpb[aria-expanded="true"]{box-shadow:inset 0 -3px 0 var(--s-acc)}
+.akt-fly{display:none}
+body.sk-touch.sk-simple .akt-fly{position:fixed;z-index:36;display:flex;flex-direction:column;gap:2px;width:232px;max-width:calc(100vw - 12px);padding:6px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;background:var(--s-float);border:1px solid var(--s-border);border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,.45);font:14px Inter,system-ui,sans-serif;color:var(--s-text)}
+body.sk-touch.sk-simple .akt-fly-h{padding:6px 10px 4px;font:600 11px Inter,system-ui,sans-serif;letter-spacing:.5px;text-transform:uppercase;color:var(--s-text3)}
+body.sk-touch.sk-simple .akt-ft{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:6px 10px;border:0;border-radius:10px;background:transparent;color:var(--s-text);font:inherit;text-align:left;cursor:pointer;touch-action:manipulation}
+body.sk-touch.sk-simple .akt-ft svg{width:22px;height:22px;flex:none;stroke:var(--s-icon,#A9B1BB);fill:none;stroke-width:1.5}
+body.sk-touch.sk-simple .akt-ft span{flex:1;display:flex;align-items:center;gap:6px}
+body.sk-touch.sk-simple .akt-ft .akt-more{margin-left:auto;font-style:normal;color:var(--s-text3)}
+body.sk-touch.sk-simple .akt-ft:active,body.sk-touch.sk-simple .akt-ft.open{background:var(--s-hover)}
+body.sk-touch.sk-simple .akt-ft.on{background:var(--s-acc-soft,rgba(59,130,246,.18));color:var(--s-acc)}
+body.sk-touch.sk-simple .akt-ft.on svg{stroke:var(--s-acc)}

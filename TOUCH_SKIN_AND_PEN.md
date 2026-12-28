@@ -137,7 +137,17 @@ field help and the view cube, moving to the nearest free spot (`src/ui/akp-float
 anywhere; its place is remembered separately for portrait and landscape; double-tap the grip to put it back.
 On screens narrower than 940 px only one of Browser / Properties is open at a time, so the model keeps room.
 
+## Tool rail: groups instead of one long list
+The touch rail no longer scrolls through every tool. It shows one button per group (Sketch, Create, Modify, Reference,
+Transform, Analyse, Make…); tapping a group opens its tools in a list beside the rail, and a tool marked ▸ (Loft,
+Primitives, Hole, Thread…) opens its own options beside that list: a dropdown within a dropdown. Choosing a tool starts it
+and closes the lists; a tap on the model, Escape or the back button closes them too. A group with one tool stays a single
+button. On a phone the same groups sit in the bottom bar and open upwards.
+
 ## Bugs found in the review and fixed
+- **Preferences on a tablet closed when you tapped another tab** (an existing app bug). On touch screens small buttons
+  get an invisible larger tap area; the Preferences OK button had lost its positioning, so its tap area grew to cover the
+  whole dialog and every tap pressed OK. Tap areas now always stay the size of their button (`tools/apply-akp.js`).
 - **Typing a number into the sketch's dimension picker gave the wrong value** (an existing app bug: typing 320 gave 20).
   Each digit replaced the box, and a select-all on focus ate the next digit. Digits now add up (`tools/apply-akp.js`, patches 2c and 2d).
 - Hand typing into that picker was being held back by the measuring layer; it now steps aside while the picker is open, and

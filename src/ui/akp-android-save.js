@@ -92,6 +92,7 @@
       if (ask) { ask.remove(); return 'handled'; }                                              // back on the question = Cancel
       var sheet = document.querySelector('.akt-sheet'); if (sheet) { esc(); if (document.querySelector('.akt-sheet')) sheet.remove(); return 'handled'; }
       var pop = Array.prototype.filter.call(document.querySelectorAll('.uni-pop,.x81menu,.pl-menu,.akp-dd'), vis)[0]; if (pop) { esc(); if (vis(pop)) pop.style.display = 'none'; return 'handled'; }
+      var fl = document.getElementById('aktFly'); if (fl) { esc(); if (document.getElementById('aktFly')) fl.remove(); return 'handled'; }   // a tool group's list
       var m = document.getElementById('modal'); if (m && !m.classList.contains('hidden') && vis(m)) { var x = m.querySelector('#dlgCancel'); if (x) x.click(); else esc(); return 'handled'; }
       if (document.getElementById('akmTable')) { var tc = document.querySelector('#akmTable [data-x]'); if (tc) tc.click(); else document.getElementById('akmTable').remove(); return 'handled'; }
       if (b.classList.contains('akt-lo') || b.classList.contains('akt-ro')) { b.classList.remove('akt-lo', 'akt-ro'); return 'handled'; }

@@ -38,7 +38,11 @@
     var p = $('.uni-pop'); if (!p || !anchor) return;
     var r = anchor.getBoundingClientRect(), w = p.offsetWidth, hh = p.offsetHeight;
     var x, y;
-    if (body.classList.contains('akt-phone') && mode() === 'touch') { x = Math.max(8, Math.min(r.left, innerWidth - w - 8)); y = Math.max(8, r.top - hh - 6); }
+    if (anchor.closest && anchor.closest('#aktFly')) {   // a tool in a group's list: its options open beside the list
+      var fr = anchor.closest('#aktFly').getBoundingClientRect();
+      x = fr.right + 6 + w <= innerWidth - 6 ? fr.right + 6 : Math.max(6, fr.left - w - 6);
+      y = Math.max(8, Math.min(r.top, innerHeight - hh - 8));
+    } else if (body.classList.contains('akt-phone') && mode() === 'touch') { x = Math.max(8, Math.min(r.left, innerWidth - w - 8)); y = Math.max(8, r.top - hh - 6); }
     else if (mode() === 'touch') { x = r.right + 6; y = Math.max(8, Math.min(r.top, innerHeight - hh - 8)); }
     else { x = Math.max(8, Math.min(r.left, innerWidth - w - 8)); y = r.bottom + 4; }
     p.style.left = x + 'px'; p.style.top = y + 'px';
@@ -264,19 +268,55 @@
     }).filter(function (g) { return g.btns.length; });
     var sig = groups.map(function (g) { return g.lab + ':' + g.btns.map(function (b) { return b.id + (b.classList.contains('on') ? '*' : ''); }).join(','); }).join('|');
     if (sig === railSig) return; railSig = sig;
-    rail.innerHTML = '';
+    rail.innerHTML = ''; closeFly();
+    /* one button per group; a group opens its tools beside the rail, and a tool with ▸ opens its own options
+       beside that (a dropdown within a dropdown), so the rail never has to scroll */
     groups.forEach(function (g) {
-      rail.appendChild(h('div', 'akt-gl', g.lab));
-      g.btns.forEach(function (src) {
-        var label = (($('span', src) || {}).textContent || src.title || '').trim(), more = /▾\s*$/.test(label);
-        var b = h('button', 'akt-tb' + (src.classList.contains('on') ? ' on' : ''));
-        b.type = 'button'; b.title = src.title || label; b.dataset.src = src.id;
-        var ic = $('svg', src); b.innerHTML = (ic ? ic.outerHTML : '') + '<span>' + label.replace(/\s*▾\s*$/, '') + (more ? ' <i>▾</i>' : '') + '</span>';
-        b.addEventListener('click', function () { press(src, b); });
-        rail.appendChild(b);
-      });
+      if (g.btns.length === 1) { rail.appendChild(toolBtn(g.btns[0], 'akt-tb')); return; }
+      var act = g.btns.filter(function (s) { return s.classList.contains('on'); })[0];
+      var b = h('button', 'akt-tb akt-grpb' + (act ? ' on' : ''));
+      b.type = 'button'; b.title = g.lab; b.dataset.grp = g.lab; b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false');
+      var ic = $('svg', act || g.btns[0]);
+      b.innerHTML = (ic ? ic.outerHTML : '') + '<span>' + cap(g.lab) + ' <i class="akt-more">▸</i></span>';
+      b.addEventListener('click', function () { if (fly && fly.dataset.grp === g.lab) closeFly(); else openFly(g, b); });
+      rail.appendChild(b);
     });
   }
+  function cap(s) { s = String(s || '').toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function toolBtn(src, cls) {
+    var label = (($('span', src) || {}).textContent || src.title || '').trim(), more = /▾\s*$/.test(label);
+    var b = h('button', cls + (src.classList.contains('on') ? ' on' : ''));
+    b.type = 'button'; b.title = src.title || label; b.dataset.src = src.id;
+    var ic = $('svg', src); b.innerHTML = (ic ? ic.outerHTML : '') + '<span>' + label.replace(/\s*▾\s*$/, '') + (more ? ' <i class="akt-more">' + (cls === 'akt-tb' ? '▾' : '▸') + '</i>' : '') + '</span>';
+    b.addEventListener('click', function () {
+      if (more) { $$('.akt-ft.open', fly || document).forEach(function (x) { x.classList.remove('open'); }); b.classList.add('open'); press(src, b); }
+      else { closeFly(); press(src, b); }
+    });
+    return b;
+  }
+  var fly = null;
+  function closeFly() {
+    if (!fly) return; var gb = $('#aktRail .akt-grpb[aria-expanded="true"]'); if (gb) gb.setAttribute('aria-expanded', 'false');
+    fly.remove(); fly = null;
+  }
+  function openFly(g, anchor) {
+    closeFly(); try { var up = $('.uni-pop'); if (up && up.offsetWidth) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) { /* ignore */ }
+    fly = h('div', 'akt-fly'); fly.id = 'aktFly'; fly.dataset.grp = g.lab; fly.setAttribute('role', 'menu');
+    fly.appendChild(h('div', 'akt-fly-h', cap(g.lab)));
+    g.btns.forEach(function (src) { fly.appendChild(toolBtn(src, 'akt-ft')); });
+    body.appendChild(fly); anchor.setAttribute('aria-expanded', 'true');
+    var r = anchor.getBoundingClientRect(), w = fly.offsetWidth, hh = fly.offsetHeight;
+    if (body.classList.contains('akt-phone')) { fly.style.left = Math.max(6, Math.min(r.left, innerWidth - w - 6)) + 'px'; fly.style.bottom = (innerHeight - r.top + 6) + 'px'; fly.style.maxHeight = (r.top - 12) + 'px'; }
+    else { var top = Math.max(8, Math.min(r.top - 8, innerHeight - hh - 8)); fly.style.left = (r.right + 6) + 'px'; fly.style.top = top + 'px'; fly.style.maxHeight = (innerHeight - top - 8) + 'px'; }
+  }
+  /* close the tool list on a tap elsewhere, or once a choice in its options was made */
+  document.addEventListener('pointerdown', function (e) {
+    if (!fly) return; var t = e.target;
+    if (fly.contains(t) || (t.closest && (t.closest('.uni-pop') || t.closest('#aktRail .akt-grpb')))) return;
+    closeFly();
+  }, true);
+  document.addEventListener('click', function (e) { if (fly && e.target.closest && e.target.closest('.uni-pop') && e.target.closest('button,[role="menuitem"],.it,li')) setTimeout(closeFly, 0); }, true);
+  document.addEventListener('keydown', function (e) { if (fly && e.key === 'Escape') closeFly(); }, true);
   function renderTop() {
     var on = $('#wsPills button.on'), ws = $('#aktWs span'); if (ws && on) ws.textContent = on.textContent.trim();
     var nm = $('#x8tabs .x8t.on .nm'), d = $('#aktDoc .nm'); if (d && nm) d.textContent = nm.textContent.trim();

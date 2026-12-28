@@ -603,6 +603,7 @@
       if (ask) { ask.remove(); return 'handled'; }                                              // back on the question = Cancel
       var sheet = document.querySelector('.akt-sheet'); if (sheet) { esc(); if (document.querySelector('.akt-sheet')) sheet.remove(); return 'handled'; }
       var pop = Array.prototype.filter.call(document.querySelectorAll('.uni-pop,.x81menu,.pl-menu,.akp-dd'), vis)[0]; if (pop) { esc(); if (vis(pop)) pop.style.display = 'none'; return 'handled'; }
+      var fl = document.getElementById('aktFly'); if (fl) { esc(); if (document.getElementById('aktFly')) fl.remove(); return 'handled'; }   // a tool group's list
       var m = document.getElementById('modal'); if (m && !m.classList.contains('hidden') && vis(m)) { var x = m.querySelector('#dlgCancel'); if (x) x.click(); else esc(); return 'handled'; }
       if (document.getElementById('akmTable')) { var tc = document.querySelector('#akmTable [data-x]'); if (tc) tc.click(); else document.getElementById('akmTable').remove(); return 'handled'; }
       if (b.classList.contains('akt-lo') || b.classList.contains('akt-ro')) { b.classList.remove('akt-lo', 'akt-ro'); return 'handled'; }
@@ -64274,7 +64275,7 @@ body.aaktouch .aakhit{position:relative}body.aaktouch .aakhit::after{content:"";
 </script>
 <script id="aakTouch2">
 (function(){'use strict';var body=document.body,tm=0;
-function scan(){if(!body.classList.contains('aaktouch'))return;var bs=document.querySelectorAll('button:not(.aakhit):not([disabled])');for(var i=0;i<bs.length&&i<900;i++){var b=bs[i],r=b.getBoundingClientRect();if(r.width<2||r.height<2||Math.min(r.width,r.height)>=38)continue;var cs=getComputedStyle(b);if(cs.position!=='static')continue;var a=getComputedStyle(b,'::after');if(a&&a.content&&a.content!=='none'&&a.content!=='normal')continue;b.classList.add('aakhit');}}
+function scan(){if(!body.classList.contains('aaktouch'))return;var bs=document.querySelectorAll('button:not(.aakhit):not([disabled])');for(var i=0;i<bs.length&&i<900;i++){var b=bs[i],r=b.getBoundingClientRect();if(r.width<2||r.height<2||Math.min(r.width,r.height)>=38)continue;var cs=getComputedStyle(b);if(cs.position!=='static')continue;var a=getComputedStyle(b,'::after');if(a&&a.content&&a.content!=='none'&&a.content!=='normal')continue;b.classList.add('aakhit');if(getComputedStyle(b).position==='static')b.style.setProperty('position','relative','important');}}
 function later(){clearTimeout(tm);tm=setTimeout(scan,350);}
 new MutationObserver(later).observe(document.documentElement,{childList:true,subtree:true});window.addEventListener('resize',later);setInterval(scan,3000);setTimeout(scan,1500);})();
 </script>
@@ -69643,6 +69644,21 @@ body.sk-touch.sk-simple #aktFab .akt-grip svg,body.sk-touch.sk-simple #aktFabL .
 body.sk-touch.sk-simple.akt-phone #aktFab .akt-grip,body.sk-touch.sk-simple.akt-phone #aktFabL .akt-grip{width:48px}
 body.sk-touch.sk-simple .akt-moving{opacity:.85;box-shadow:0 10px 30px rgba(0,0,0,.45)}
 body.sk-touch.sk-simple .akt-ontop{z-index:31!important}
+
+/* rail groups: one button per group; its tools open in a list beside the rail (akp-shell.js openFly) */
+body.sk-touch.sk-simple .akt-tb .akt-more{font-style:normal;color:var(--s-text3);font-size:10px}
+body.sk-touch.sk-simple .akt-grpb[aria-expanded="true"]{background:var(--s-hover);box-shadow:inset 3px 0 0 var(--s-acc)}
+body.sk-touch.sk-simple.akt-phone .akt-grpb[aria-expanded="true"]{box-shadow:inset 0 -3px 0 var(--s-acc)}
+.akt-fly{display:none}
+body.sk-touch.sk-simple .akt-fly{position:fixed;z-index:36;display:flex;flex-direction:column;gap:2px;width:232px;max-width:calc(100vw - 12px);padding:6px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;background:var(--s-float);border:1px solid var(--s-border);border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,.45);font:14px Inter,system-ui,sans-serif;color:var(--s-text)}
+body.sk-touch.sk-simple .akt-fly-h{padding:6px 10px 4px;font:600 11px Inter,system-ui,sans-serif;letter-spacing:.5px;text-transform:uppercase;color:var(--s-text3)}
+body.sk-touch.sk-simple .akt-ft{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:6px 10px;border:0;border-radius:10px;background:transparent;color:var(--s-text);font:inherit;text-align:left;cursor:pointer;touch-action:manipulation}
+body.sk-touch.sk-simple .akt-ft svg{width:22px;height:22px;flex:none;stroke:var(--s-icon,#A9B1BB);fill:none;stroke-width:1.5}
+body.sk-touch.sk-simple .akt-ft span{flex:1;display:flex;align-items:center;gap:6px}
+body.sk-touch.sk-simple .akt-ft .akt-more{margin-left:auto;font-style:normal;color:var(--s-text3)}
+body.sk-touch.sk-simple .akt-ft:active,body.sk-touch.sk-simple .akt-ft.open{background:var(--s-hover)}
+body.sk-touch.sk-simple .akt-ft.on{background:var(--s-acc-soft,rgba(59,130,246,.18));color:var(--s-acc)}
+body.sk-touch.sk-simple .akt-ft.on svg{stroke:var(--s-acc)}
 </style>
 <script id="akp-shell">
 /* Aakar · interface shell
@@ -69685,7 +69701,11 @@ body.sk-touch.sk-simple .akt-ontop{z-index:31!important}
     var p = $('.uni-pop'); if (!p || !anchor) return;
     var r = anchor.getBoundingClientRect(), w = p.offsetWidth, hh = p.offsetHeight;
     var x, y;
-    if (body.classList.contains('akt-phone') && mode() === 'touch') { x = Math.max(8, Math.min(r.left, innerWidth - w - 8)); y = Math.max(8, r.top - hh - 6); }
+    if (anchor.closest && anchor.closest('#aktFly')) {   // a tool in a group's list: its options open beside the list
+      var fr = anchor.closest('#aktFly').getBoundingClientRect();
+      x = fr.right + 6 + w <= innerWidth - 6 ? fr.right + 6 : Math.max(6, fr.left - w - 6);
+      y = Math.max(8, Math.min(r.top, innerHeight - hh - 8));
+    } else if (body.classList.contains('akt-phone') && mode() === 'touch') { x = Math.max(8, Math.min(r.left, innerWidth - w - 8)); y = Math.max(8, r.top - hh - 6); }
     else if (mode() === 'touch') { x = r.right + 6; y = Math.max(8, Math.min(r.top, innerHeight - hh - 8)); }
     else { x = Math.max(8, Math.min(r.left, innerWidth - w - 8)); y = r.bottom + 4; }
     p.style.left = x + 'px'; p.style.top = y + 'px';
@@ -69911,19 +69931,55 @@ body.sk-touch.sk-simple .akt-ontop{z-index:31!important}
     }).filter(function (g) { return g.btns.length; });
     var sig = groups.map(function (g) { return g.lab + ':' + g.btns.map(function (b) { return b.id + (b.classList.contains('on') ? '*' : ''); }).join(','); }).join('|');
     if (sig === railSig) return; railSig = sig;
-    rail.innerHTML = '';
+    rail.innerHTML = ''; closeFly();
+    /* one button per group; a group opens its tools beside the rail, and a tool with ▸ opens its own options
+       beside that (a dropdown within a dropdown), so the rail never has to scroll */
     groups.forEach(function (g) {
-      rail.appendChild(h('div', 'akt-gl', g.lab));
-      g.btns.forEach(function (src) {
-        var label = (($('span', src) || {}).textContent || src.title || '').trim(), more = /▾\s*$/.test(label);
-        var b = h('button', 'akt-tb' + (src.classList.contains('on') ? ' on' : ''));
-        b.type = 'button'; b.title = src.title || label; b.dataset.src = src.id;
-        var ic = $('svg', src); b.innerHTML = (ic ? ic.outerHTML : '') + '<span>' + label.replace(/\s*▾\s*$/, '') + (more ? ' <i>▾</i>' : '') + '</span>';
-        b.addEventListener('click', function () { press(src, b); });
-        rail.appendChild(b);
-      });
+      if (g.btns.length === 1) { rail.appendChild(toolBtn(g.btns[0], 'akt-tb')); return; }
+      var act = g.btns.filter(function (s) { return s.classList.contains('on'); })[0];
+      var b = h('button', 'akt-tb akt-grpb' + (act ? ' on' : ''));
+      b.type = 'button'; b.title = g.lab; b.dataset.grp = g.lab; b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false');
+      var ic = $('svg', act || g.btns[0]);
+      b.innerHTML = (ic ? ic.outerHTML : '') + '<span>' + cap(g.lab) + ' <i class="akt-more">▸</i></span>';
+      b.addEventListener('click', function () { if (fly && fly.dataset.grp === g.lab) closeFly(); else openFly(g, b); });
+      rail.appendChild(b);
     });
   }
+  function cap(s) { s = String(s || '').toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function toolBtn(src, cls) {
+    var label = (($('span', src) || {}).textContent || src.title || '').trim(), more = /▾\s*$/.test(label);
+    var b = h('button', cls + (src.classList.contains('on') ? ' on' : ''));
+    b.type = 'button'; b.title = src.title || label; b.dataset.src = src.id;
+    var ic = $('svg', src); b.innerHTML = (ic ? ic.outerHTML : '') + '<span>' + label.replace(/\s*▾\s*$/, '') + (more ? ' <i class="akt-more">' + (cls === 'akt-tb' ? '▾' : '▸') + '</i>' : '') + '</span>';
+    b.addEventListener('click', function () {
+      if (more) { $$('.akt-ft.open', fly || document).forEach(function (x) { x.classList.remove('open'); }); b.classList.add('open'); press(src, b); }
+      else { closeFly(); press(src, b); }
+    });
+    return b;
+  }
+  var fly = null;
+  function closeFly() {
+    if (!fly) return; var gb = $('#aktRail .akt-grpb[aria-expanded="true"]'); if (gb) gb.setAttribute('aria-expanded', 'false');
+    fly.remove(); fly = null;
+  }
+  function openFly(g, anchor) {
+    closeFly(); try { var up = $('.uni-pop'); if (up && up.offsetWidth) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) { /* ignore */ }
+    fly = h('div', 'akt-fly'); fly.id = 'aktFly'; fly.dataset.grp = g.lab; fly.setAttribute('role', 'menu');
+    fly.appendChild(h('div', 'akt-fly-h', cap(g.lab)));
+    g.btns.forEach(function (src) { fly.appendChild(toolBtn(src, 'akt-ft')); });
+    body.appendChild(fly); anchor.setAttribute('aria-expanded', 'true');
+    var r = anchor.getBoundingClientRect(), w = fly.offsetWidth, hh = fly.offsetHeight;
+    if (body.classList.contains('akt-phone')) { fly.style.left = Math.max(6, Math.min(r.left, innerWidth - w - 6)) + 'px'; fly.style.bottom = (innerHeight - r.top + 6) + 'px'; fly.style.maxHeight = (r.top - 12) + 'px'; }
+    else { var top = Math.max(8, Math.min(r.top - 8, innerHeight - hh - 8)); fly.style.left = (r.right + 6) + 'px'; fly.style.top = top + 'px'; fly.style.maxHeight = (innerHeight - top - 8) + 'px'; }
+  }
+  /* close the tool list on a tap elsewhere, or once a choice in its options was made */
+  document.addEventListener('pointerdown', function (e) {
+    if (!fly) return; var t = e.target;
+    if (fly.contains(t) || (t.closest && (t.closest('.uni-pop') || t.closest('#aktRail .akt-grpb')))) return;
+    closeFly();
+  }, true);
+  document.addEventListener('click', function (e) { if (fly && e.target.closest && e.target.closest('.uni-pop') && e.target.closest('button,[role="menuitem"],.it,li')) setTimeout(closeFly, 0); }, true);
+  document.addEventListener('keydown', function (e) { if (fly && e.key === 'Escape') closeFly(); }, true);
   function renderTop() {
     var on = $('#wsPills button.on'), ws = $('#aktWs span'); if (ws && on) ws.textContent = on.textContent.trim();
     var nm = $('#x8tabs .x8t.on .nm'), d = $('#aktDoc .nm'); if (d && nm) d.textContent = nm.textContent.trim();
