@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-pack/
+*.log
+.DS_Store
+Thumbs.db
+app/occt/occt-wasm.js
+app/occt/occt-wasm.wasm
+app/occt/occt-wasm-manifest.json
+mobile/www/
+mobile/android/
